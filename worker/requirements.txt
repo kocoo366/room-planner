@@ -1,0 +1,5 @@
+# Worker deps (Colab T4). Pinned at T01. Heavy model deps (TRELLIS.2, BiRefNet, HorizonNet) pinned at T02/T06/T07.
+supabase==2.34.1
+trimesh==5.2.3
+fast_simplification==0.2.0
+opencv-python-headless==5.1.0.95

@@ -1,0 +1,27 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# node / build
+node_modules/
+web/dist/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# data: only small derived JSON is tracked
+data/*
+!data/derived/
+*.zip
+*.glb
+*.obj
+*.ply
+
+# misc
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

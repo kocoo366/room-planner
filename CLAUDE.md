@@ -1,0 +1,152 @@
+# CLAUDE.md — Room Planner MVP (AI Hub data project)
+Talk to user in Korean. Solo dev, ≤2h/day incl. weekends, Claude usage-capped. Deadline 2026-12-23 (incl. testing). All free (no paid plans/APIs).
+
+## 0. Session rules
+1. Start: read last entry of §10 → pick ONE task from §7.
+2. Task needs user input → ask the R-item in §8 verbatim, wait. No code first.
+3. §3 is FIXED. To change: log reason in §9 + get user OK before coding.
+4. End/near usage cap: append to §10 (done/left/next/blocked, 3-5 lines) + commit (`WIP:` if broken).
+5. Never load whole AI Hub data (tens of GB). List/sample only; big outputs → file, read summary.
+6. New ideas → §11 only, don't build.
+7. No secrets in git. web/.env (gitignored), Colab Secrets.
+8. Timebox: deadline fixed. Late → cut Could, then Should. Never cut Must; if Must blocked → replan with user.
+
+## 1. Product
+Web app. Tablet captures room (360°) → auto room model; photo of furniture → 3D; place furniture in 3D editor. Core value: "no floor plan, no tape measure, just capture".
+Device: TABWEE T20 Android tablet (Unisoc T606, 8GB, 8MP, NO ARCore, weak GPU) via browser. Heavy compute on Colab only.
+Env: Windows 11 Home, `C:\dev`, tools: Claude Code (Python/server) + Antigravity (UI).
+
+## 2. Flow
+Room: 360° capture → equirect pano → HorizonNet → multi-cue scale → room.json + texture → user correction.
+Furniture: 1 photo + dims (048 defaults) → BiRefNet → TRELLIS.2 → GLB normalize/scale.
+Layout: drag/rotate/snap, collision + aisle check → save.
+Eval: Q1 furniture 3D (dataset 35), Q2 room dims vs tape → docs/eval.md.
+
+## 3. Architecture (FIXED)
+```
+web (Vite+TS+Three.js, no React, plain HTML/CSS) @ GitHub Pages
+  ① upload to Storage + insert jobs  ④ poll jobs → load result
+Supabase free: tables jobs, rooms, furniture, layouts; buckets inputs, outputs; no login, anon key + minimal RLS
+  ② worker polls pending (3s)  ③ upload result + update status
+Colab free T4: worker.ipynb (setup/secrets/loop cells only) + worker/pipelines/*.py (supabase-py)
+```
+- No tunnels (ngrok etc.). No HF Spaces / public Spaces (no HF Space eligibility; queue/downtime risk). Colab drop → jobs stay pending, rerun notebook. Keep restart steps in worker/README.md.
+- Supabase free limits (DB 0.5GB, files 1GB, egress 5GB/mo, pauses after 7d idle): GLB ≤2MB, texture JPG ≤1MB, delete processed input photos.
+- Libs: three GLTFLoader, @supabase/supabase-js v2, supabase-py, trimesh + fast_simplification, OpenCV. Pin versions at T01 (package.json / requirements.txt).
+
+Models (licenses verified):
+- BiRefNet (MIT) bg removal
+- TRELLIS.2 microsoft/TRELLIS.2-4B (MIT) image→3D. DINOv3 conditioner may be HF-gated (R3). T4 OOM → low-vram mode / res 512.
+- HorizonNet (MIT, pretrained) layout, input equirect 1024×512
+- Could: MoGe-2 (MIT) 3rd scale cue; Gemini Flash free tier (text only)
+- BANNED: Hunyuan3D (license excludes Korea), Depth Pro (research only), Pixal3D (unclear license)
+
+Coordinates: meters, Y-up, right-handed (glTF/Three). Floor y=0. Plan coords (x,z), floor polygon CCW from top. 048 (Z-up) → three = (x, z, -y). Furniture GLB: bbox bottom-center at origin, per-axis scale to dims (w=x, d=z, h=y), front = +z. Rotation: y only (`rotation_y_deg`).
+
+Contracts (add fields OK; change/remove → §9):
+```sql
+create table jobs(id uuid primary key default gen_random_uuid(), type text not null /*ping|furniture3d|room_layout*/,
+ status text not null default 'pending' /*pending|running|done|error*/, input_paths text[], params jsonb default '{}',
+ result jsonb, error text, created_at timestamptz default now(), updated_at timestamptz default now());
+```
+- room_layout params `{"capture":"pano|frames","camera_height_m":1.5}` → result room.json:
+`{"version":1,"unit":"m","up":"y","floor_polygon":[[0,0],[4.2,0],[4.2,3.1],[0,3.1]],"ceiling_height":2.6,"openings":[{"type":"door","wall_index":0,"offset":1.2,"width":0.9,"height":2.1,"sill":0}],"scale":{"camera_height_m":1.5,"estimates":{"camera_height":1.0,"ceiling_prior_048":0.97},"final_factor":0.985,"confidence":"high|medium|low"},"texture":{"panorama_path":"outputs/<job>/pano.jpg","camera_position":[2.1,1.5,1.6]},"user_corrected":false}`
+- furniture3d params `{"name":"책상","category":"desk","dims_m":{"w":1.4,"d":0.7,"h":0.72},"dims_source":"user|prior_048"}` → result `{"version":1,"glb_path":"outputs/<job>/model.glb","thumb_path":"...","dims_m":{...},"tri_count":40000,"gen_seconds":95}`
+- layouts.scene `{"version":1,"room_id":"<uuid>","items":[{"furniture_id":"<uuid>","position":[1.2,0,0.8],"rotation_y_deg":90}]}`
+- category enum: desk|table|chair|storage|sofa|partition|other
+
+Folders (boundaries strict):
+```
+web/src/{capture,room,furniture,editor,api,shared}   UI only, no AI code
+worker/{worker.ipynb, pipelines/{furniture3d,room_layout,scale}.py, README.md}   AI only, no UI
+scripts/{aihub_048_stats,eval_furniture,eval_room}.py   run locally/Colab
+data/derived/{furniture_dims,room_priors}.json   small JSON only
+docs/{eval,demo}.md
+```
+
+## 4. Scope (MoSCoW)
+Must:
+- M1 auto room: 360° → pano → HorizonNet → room.json
+- M2 multi-cue scale: (a) camera height 1.5m (b) est. ceiling height vs 048 ceiling distribution → agreement = confidence; low → ask user to confirm one wall length
+- M3 room editor: move vertices, edit dims, add door/window; doubles as manual fallback
+- M4 furniture 3D: 1 photo + dims → GLB ≤2MB
+- M5 layout editor: drag/rotate/floor snap, wall/furniture collision, aisle <0.9m warning
+- M6 048 data: furniture default dims per category, ceiling prior for M2
+- Q1 furniture 3D eval, Q2 room dims eval (§6)
+Should: S1 texture shell (pano projected on walls/floor/ceiling); S2 048 default dims vs R6 measured.
+Could: C1 floor plan PNG; C2 MoGe-2 scale cue; C3 Gemini layout assistant.
+Won't: Gaussian splatting/photoreal 3D, AR, dataset 039, login.
+AI Hub fusion: 048 (real scanned dims → scale prior, furniture defaults) + 35 (multi-view furniture renders → 3D eval).
+
+## 5. AI Hub data (already on user PC `C:\dev\aihub-data\`; don't re-download). Zip names cp949: `n.encode('cp437').decode('cp949')`.
+048 실내 공간 3D 종합 (dims source):
+- `048.실내 공간 3D 종합 데이터\01.데이터\1.Training\라벨링데이터\TL{n}.S{xx}.zip` = per-element JSON+OBJ+RVT. Ignore TS*.zip (point clouds).
+- S code = space type (matches AI Hub order; S10=Complaint Center). S06 = office (assumed, verify) → TL6.S06.zip 2.1GB (R7). Known: S10 complaint center, S12 farm, S14 memorial, S18 transit, S21 butcher, S25 parking.
+- Layout: `S_xx_nn_x_O/S_..._O.json` (PCD_SP_Info.description=space type) + `O_..._O/{grp}/O_{code}/O_{code}_{num}.json|obj|mtl`
+- Element: `{"object":{"category_id":"O_303","label":"Desk","bboxMin":[x,y,z],"bboxMax":[x,y,z],"room_name":"Room B103"}}` m, Z-up. size=max-min; w=max(dx,dy), d=min(dx,dy), h=dz.
+- Codes: O_101 Floor, 102 Wall, 103 Ceiling, 104 Column, 201 Door, 202 Window, 302 Table, 303 Desk, 306 Storage closet, 401 TV, 404 Fridge, 415 Water purifier, 507 Fire, 601 Other; also Chair, Sofa, Partition, Computer, Copy machine, Lighting.
+- Caveats: Door w/d include swing → use height only. Ceiling height = ceiling z − floor z of same room_name.
+- Sample medians (6 spaces): Desk 1.43×0.78×0.72 (n95), Table 1.80×0.58×0.75, Chair 0.65×0.61×0.80 (n278), Storage 0.70×0.45×1.31, Sofa 1.59×0.52×0.47, Partition 1.30×0.06×1.21, Door h 2.43.
+- Map: Desk→desk, Table→table, Chair→chair, Storage closet→storage, Sofa→sofa, Partition→partition.
+35 중대형 객체 2D-3D (eval):
+- `35.중대형 객체 2D 이미지-3D 데이터\3.개방데이터\1.데이터\` Training TS.zip 1.38GB, TL.zip 3.8MB; Validation VS.zip 160MB, VL.zip 1.7MB. "Other" (100s GB split) NOT downloaded → no real photos, no FBX.
+- Path: `05. 가상공간 촬영 2D 다각도 이미지/S0x.size/Cxx.cat/O{id}_S0x_Cxx/..._VP{nn}.jpg` (renders 1440²).
+- Label: dataset.category, dataset.size (group code, not metric), v_images[]: rotation_matrix (3×3 flat), translation_vector, intrinsic (fx=fy≈1247, c=720), some KR/EN captions.
+- Counts: C20 table 24, C21 chair 16 (eval targets); C22 24, C23 40.
+039 가상 실내 공간: NOT USED.
+
+## 6. Evaluation (Must)
+Q1 furniture 3D: C20+C21 up to 40 (min 20, balanced). Input VP01 only → generate mesh → normalize bbox → align (search y-rot + scale maximizing IoU at VP01) → render silhouettes at VP02(back)/03(right)/04(left)/05(top) via projected triangles + cv2.fillPoly (no renderer) → IoU vs bg-removed GT. Verify camera matrix convention at VP01 first, log in §9. Report per-view IoU, per-category mean, gen time, fail rate. Targets (reference): VP01 ≥0.85, unseen mean ≥0.6. Report regardless.
+Q2 room dims: 2-3 rooms (R8). Run M1+M2 uncorrected → compare all wall lengths + ceiling height vs tape. Report rel. error mean/max, per scale cue (camera-height-only vs +048) to show multi-cue effect. Target: mean wall error ≤10%.
+S2: R6 measured furniture vs 048 medians.
+All → docs/eval.md (tables + sample images).
+
+## 7. Tasks (1 session ≤2h, 1 task/session). Dates = targets; if late apply cutlines, don't shift dates. UI→Antigravity, Python→Claude Code.
+| # | Date | Task | Req | Done when |
+|---|---|---|---|---|
+| T01 | 12/10 | Repo skeleton (§3 folders) + Vite/TS/Three + Pages auto-deploy | R1 | T20 opens URL, cube renders |
+| T02 | 12/11 | SPIKE TRELLIS.2 on Colab T4 (sample→GLB), log time/VRAM | R2,R3 | result logged; go/no-go |
+| T03 | 12/12 | SPIKE pano capture (T20 pano mode or 12 shots→OpenCV stitch→equirect) + HorizonNet | R8 | 1 room polygon + rough error vs tape; go/no-go |
+| T04 | 12/13 | Supabase tables/buckets + worker loop + web `ping` roundtrip | R4 | web→Colab→web "done" |
+| T05 | 12/14 | Capture/upload UI (room pano/frames; furniture photo+category+dims) → jobs | R5 | both job types created from T20 |
+| T06 | 12/15 | furniture3d.py: BiRefNet→TRELLIS.2→normalize/scale→GLB ≤2MB | R6 | real photo → GLB stored |
+| T07 | 12/16 | room_layout.py + scale.py: stitch→HorizonNet→room.json; camera-height cue + ceiling prior (temp 2.6m, replaced T10) | — | pano → room.json |
+| T08 | 12/17 | Room shell render + editor (M3) + S1 texture if time | — | show/edit/save room.json |
+| T09 | 12/18 | Layout editor (M5), save layouts | — | MVP: room capture→furniture→layout on T20 |
+| T10 | 12/19 | aihub_048_stats.py → furniture_dims.json, room_priors.json; wire defaults + real ceiling prior | R7 | defaults auto-fill, confidence shown |
+| T11 | 12/20 | Q1 eval_furniture.py (Colab) | R9 | eval.md Q1 |
+| T12 | 12/21 | FEATURE FREEZE. Q2 2-3 rooms + S2 + T20 integration test, bug list | R8,R10 | eval.md Q2, bug list |
+| T13 | 12/22 | Bug fixes, UI copy, worker/README restart steps | — | 0 critical bugs |
+| T14 | 12/23 | Rehearsal + docs/demo.md (URL, scenario, data fusion, eval summary) | R10 | done |
+
+Cutlines:
+- T02 fail → low-vram/res512 → move worker to Kaggle free GPU (same design) → else replan with user.
+- T03 fail → try 1 alternative (multi-photo + MoGe-2 planes) → else replan with user (Must, don't drop).
+- MVP not done by 12/18 → drop S1, S2, all Could; Q1 → 20 objects.
+- After 12/21 no new features; Q1/Q2 still required.
+
+## 8. User requests (ask right before task)
+- R1 (T01): GitHub login, create public repo `room-planner` (or permit), local path (e.g. C:\dev\room-planner), Git installed?
+- R2 (T02): open Colab, confirm T4 GPU runtime. User runs cells.
+- R3 (T02, ask early 12/10): free HF account (not Space) + accept gated model terms TRELLIS.2 needs (e.g. DINOv3) + read token → Colab Secret `HF_TOKEN`. Never paste token in chat/code.
+- R4 (T04): Supabase free project → URL+anon key in web/.env; service_role key ONLY in Colab Secret `SUPABASE_SERVICE_KEY`.
+- R5 (T05): test URL on T20 (camera permission, upload); screenshot if fails.
+- R6 (T06): 5-10 photos of real office furniture (front, plain bg if possible) + measured w/d/h each. No faces/documents.
+- R7 (T10): unzip TL6.S06.zip in place (not TS6); Python 3 installed?
+- R8 (T03 by 12/12; T12): 2-3 rooms, 360° at chest height ~1.5m (T20 pano mode or 12 shots @30°, include some floor/ceiling) + tape: all wall lengths, ceiling height, tablet height. Give user concrete capture guide.
+- R9 (T11): upload 35 TL.zip + TS.zip (or C20/C21 subset; provide filter script) to Google Drive for Colab.
+- R10 (T12,T14): run demo scenario on T20, report issues.
+- R11 (only if C3): Gemini API free key (text only).
+
+## 9. Decision log (log BEFORE changing §3)
+- 12/09 Supabase job queue instead of tunnel (free, no fixed URL, survives Colab drops)
+- 12/09 No HF ZeroGPU / public Spaces
+- 12/09 Room = textured shell (L2), no photoreal 3D (T20 perf, simple geometry)
+- 12/09 Use 048+35, drop 039 (size; 048 real dims better)
+- 12/09 Auto room + eval are Must (core value, credibility)
+
+## 10. Progress log (append: date (Txx) / done / left / next / blocked)
+- 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.
+
+## 11. Parked ideas (don't build)
+inpainting existing furniture, elevation drawings, multi-room, login
