@@ -153,7 +153,7 @@ Cutlines:
 - 12/09 (T02) DONE → GO. worker/spikes/t02_trellis2.ipynb on Colab T4 (torch 2.14.1+cu130, Py3.13, fp16). R2/R3 done (HF_TOKEN in Colab Secrets, DINOv3 approved). Example image (crown):
   512: gen 101s (≈45s = lazy model loads), peak VRAM 4.8GB, RAM 7.0GB, GLB 38.7k faces 2.15MB, no NaN. 1024_cascade: gen 311s, VRAM 7.3GB, RAM 8.2GB, GLB 38.4k faces 2.28MB.
   User visual check: 512 loses small parts (gems merged) + worse color/texture → tentative default 1024_cascade, 512 = fast option; confirm at T06 on real furniture (thin chair/desk legs).
-  Left: GLB >2MB → T06 tune texture size/webp quality or decimation. Colab install = 32 min/session (CuMesh 17m, o-voxel 8m, FlexGEMM 7m) → T04: cache built wheels on Google Drive. Model reload 11s each per stage (consider keeping models if VRAM allows). Next: T03 (ask R8). Blocked: none.
+  Left: GLB >2MB → T06 tune texture size/webp quality or decimation. Colab install = 32 min/session (CuMesh 17m, o-voxel 8m, FlexGEMM 7m) → DONE: worker/colab_ext_cache.py saved to Drive MyDrive/room-planner/trellis_ext.tar.gz (56MB, py3.13.16 + torch 2.14.1+cu130); restore() refuses on version change → rebuild once + save. Model reload 11s each per stage (consider keeping models if VRAM allows). Next: T03 (ask R8). Blocked: none.
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
