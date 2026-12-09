@@ -104,6 +104,66 @@ def load_pipeline_lazy(path, device='cuda'):
         base.Pipeline.from_pretrained = orig
 
 
+def explicit_conv_chunked(feats, neighbor_map, weight, bias=None, budget_elems=1 << 28):
+    """Submanifold sparse conv as im2col + cuBLAS matmul, chunked over rows.
+
+    feats [N, Ci]; neighbor_map [N, V] (uint32, 0xffffffff = no neighbor);
+    weight [Co, Kw, Kh, Kd, Ci] (FlexGEMM layout). Same math as FlexGEMM EXPLICIT_GEMM
+    but im2col memory is bounded to ~budget_elems (default 256M elems = 512MB fp16).
+    """
+    n, ci = feats.shape
+    co = weight.shape[0]
+    v = neighbor_map.shape[1]
+    w = weight.reshape(co, v * ci).t()                                 # [V*Ci, Co]
+    out = feats.new_empty(n, co)
+    rows = max(1, budget_elems // (v * ci))
+    for s in range(0, n, rows):
+        nm = neighbor_map[s:s + rows].reshape(-1)
+        mask = nm != 0xffffffff
+        col = feats.new_zeros(nm.shape[0], ci)
+        col[mask] = feats[nm.long()[mask]]
+        col = col.view(-1, v * ci)
+        out[s:s + rows] = torch.addmm(bias, col, w) if bias is not None else col @ w
+    return out
+
+
+def _patch_spconv_explicit():
+    """FlexGEMM's default Triton kernels autotune 8 configs per layer shape; on T4 + Colab's
+    2 vCPUs that compile/benchmark never finishes (>45 min in the shape decoder). Use
+    chunked im2col + cuBLAS instead (no Triton)."""
+    from flex_gemm.ops import spconv
+    from flex_gemm.ops.spconv import submanifold_conv3d as smc
+    from trellis2.modules.sparse.conv import config as conv_cfg
+
+    conv_cfg.FLEX_GEMM_ALGO = spconv.Algorithm.EXPLICIT_GEMM          # neighbor cache: plain map only
+
+    def _fwd(feats, neighbor_cache, weight, bias=None):
+        return explicit_conv_chunked(feats, neighbor_cache['neighbor_map'], weight, bias)
+
+    smc.SubMConv3dFunction._sparse_submanifold_conv_forward = staticmethod(_fwd)
+
+
+def indice_weighed_sum(feats, indices, weight, chunk=1 << 20):
+    """out[m] = sum_v weight[m, v] * feats[indices[m, v]] (0xffffffff = skip). fp32 accumulate.
+    Torch replacement for FlexGEMM's autotuned Triton kernel (used by trilinear grid_sample)."""
+    m, v = indices.shape
+    out = feats.new_empty(m, feats.shape[1])
+    for s in range(0, m, chunk):
+        idx = indices[s:s + chunk]
+        mask = idx != 0xffffffff
+        safe = torch.where(mask, idx.long(), torch.zeros((), dtype=torch.long, device=idx.device))
+        w = weight[s:s + chunk].float() * mask
+        out[s:s + chunk] = (feats[safe].float() * w.unsqueeze(-1)).sum(1).to(feats.dtype)
+    return out
+
+
+def _patch_grid_sample_torch():
+    from flex_gemm.kernels import triton as fg_triton
+    fg_triton.indice_weighed_sum_fwd = indice_weighed_sum
+
+
 def apply():
     _patch_dinov3_layers()
-    print('[trellis_compat] DINOv3 layer patch applied')
+    _patch_spconv_explicit()
+    _patch_grid_sample_torch()
+    print('[trellis_compat] patches: DINOv3 layers, chunked explicit sparse conv, torch grid_sample sum')
