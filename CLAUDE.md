@@ -150,6 +150,10 @@ Cutlines:
 - 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.
 - 12/09 (T01) DONE: repo github.com/kocoo366/room-planner (public), Pages via Actions → https://kocoo366.github.io/room-planner/ ; T20 shows cube + version (verified by user). Pinned: vite 8.4.2, typescript 7.0.2, three/@types 0.187.0, supabase-js 2.120.0; worker supabase 2.34.1, trimesh 5.2.3, fast_simplification 0.2.0, opencv-headless 5.1.0.95. gh CLI at "C:\Program Files\GitHub CLI\gh.exe" (scopes incl. workflow). Header shows commit sha → use to confirm deploy on T20.
   Left: Actions Node20 deprecation warning (harmless; bump action versions when convenient). Next: T02 (ask R2, R3). Blocked: R3 (HF token in Colab Secret) not yet confirmed.
+- 12/09 (T02) DONE → GO. worker/spikes/t02_trellis2.ipynb on Colab T4 (torch 2.14.1+cu130, Py3.13, fp16). R2/R3 done (HF_TOKEN in Colab Secrets, DINOv3 approved). Example image (crown):
+  512: gen 101s (≈45s = lazy model loads), peak VRAM 4.8GB, RAM 7.0GB, GLB 38.7k faces 2.15MB, no NaN. 1024_cascade: gen 311s, VRAM 7.3GB, RAM 8.2GB, GLB 38.4k faces 2.28MB.
+  User visual check: 512 loses small parts (gems merged) + worse color/texture → tentative default 1024_cascade, 512 = fast option; confirm at T06 on real furniture (thin chair/desk legs).
+  Left: GLB >2MB → T06 tune texture size/webp quality or decimation. Colab install = 32 min/session (CuMesh 17m, o-voxel 8m, FlexGEMM 7m) → T04: cache built wheels on Google Drive. Model reload 11s each per stage (consider keeping models if VRAM allows). Next: T03 (ask R8). Blocked: none.
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
