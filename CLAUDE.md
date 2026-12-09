@@ -144,7 +144,7 @@ Cutlines:
 - 12/09 Room = textured shell (L2), no photoreal 3D (T20 perf, simple geometry)
 - 12/09 Use 048+35, drop 039 (size; 048 real dims better)
 - 12/09 Auto room + eval are Must (core value, credibility)
-- 12/09 (T02) TRELLIS.2 on T4: official min 24GB + flash-attn (no sm75). Spike uses torch 2.6/cu124 + xformers 0.0.29.post3, ckpt dtype bf16→fp16 (T4 no bf16), low_vram=True. Its pipeline.json rembg = briaai/RMBG-2.0 (non-commercial) → patched to ZhengPeng7/BiRefNet (MIT, matches §3). Conditioner facebook/dinov3-vitl16-pretrain-lvd1689m is gated=manual, license "other" (DINOv3 License) → needs Meta approval (R3).
+- 12/09 (T02) TRELLIS.2 on T4: official min 24GB + flash-attn (no sm75). Colab = Py3.13 + CUDA13 → no xformers/torch2.6; use Colab torch + worker/pipelines/attn_shim.py (fake xformers.ops on torch SDPA, CPU-tested vs naive), ckpt dtype bf16→fp16 (T4 no bf16), low_vram=True. Its pipeline.json rembg = briaai/RMBG-2.0 (non-commercial) → patched to ZhengPeng7/BiRefNet (MIT, matches §3). Conditioner facebook/dinov3-vitl16-pretrain-lvd1689m is gated=manual, license "other" (DINOv3 License) → needs Meta approval (R3).
 
 ## 10. Progress log (append: date (Txx) / done / left / next / blocked)
 - 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.
