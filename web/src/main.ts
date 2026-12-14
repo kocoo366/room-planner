@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { createViewer } from './shared/viewer';
 import { createJob, waitForJob } from './api/client';
+import { mountRoomCapture } from './capture/room';
+import { mountFurnitureRegister } from './furniture/register';
+import { mountJobsPanel } from './shared/jobs-panel';
 
 const view = document.getElementById('view')!;
 const info = document.getElementById('info')!;
@@ -39,3 +42,19 @@ pingBtn.onclick = async () => {
     pingBtn.disabled = false;
   }
 };
+
+// T05: tabs (room capture / furniture / 3D view)
+const panels = Array.from(document.querySelectorAll<HTMLElement>('.jobs-box')).map(mountJobsPanel);
+const refreshJobs = () => panels.forEach((p) => p.refresh());
+mountRoomCapture(document.getElementById('room')!, refreshJobs);
+mountFurnitureRegister(document.getElementById('furniture')!, refreshJobs);
+
+const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#tabs button'));
+function show(tab: string) {
+  tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll<HTMLElement>('.page').forEach((p) => p.classList.toggle('on', p.id === `page-${tab}`));
+  if (tab !== 'view') refreshJobs();
+  location.hash = tab;
+}
+tabs.forEach((b) => (b.onclick = () => show(b.dataset.tab!)));
+show(location.hash.slice(1) || 'room');
