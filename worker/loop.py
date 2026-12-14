@@ -36,9 +36,14 @@ def connect(url: str, service_key: str) -> Client:
     return create_client(url, service_key)
 
 
-def requeue_stale(sb: Client) -> int:
-    rows = sb.table("jobs").update({"status": "pending"}).eq("status", "running").execute().data
-    return len(rows or [])
+def requeue_stale(sb: Client, retry_errors: bool = False) -> int:
+    """'running' (Colab dropped mid-job) -> 'pending'. With retry_errors, also failed jobs of types we
+    handle (a restart usually follows a fix), so each restart retries them once."""
+    rows = sb.table("jobs").update({"status": "pending"}).eq("status", "running").execute().data or []
+    if retry_errors:
+        rows += sb.table("jobs").update({"status": "pending", "error": None}).eq("status", "error").in_(
+            "type", sorted(HANDLERS)).execute().data or []
+    return len(rows)
 
 
 def run_one(sb: Client) -> bool:
@@ -64,9 +69,9 @@ def run_one(sb: Client) -> bool:
     return True
 
 
-def run_forever(sb: Client, poll_seconds: float = POLL_SECONDS) -> None:
-    n = requeue_stale(sb)
-    print(f"worker started; handlers={sorted(HANDLERS)}; requeued {n} stale job(s). Stop: interrupt the cell.", flush=True)
+def run_forever(sb: Client, poll_seconds: float = POLL_SECONDS, retry_errors: bool = True) -> None:
+    n = requeue_stale(sb, retry_errors)
+    print(f"worker started; handlers={sorted(HANDLERS)}; requeued {n} stale/failed job(s). Stop: interrupt the cell.", flush=True)
     idle_since = time.time()
     while True:
         try:

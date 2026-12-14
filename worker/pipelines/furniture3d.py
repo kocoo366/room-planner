@@ -34,6 +34,11 @@ _pipe = None
 def setup(pipe):
     global _pipe
     _pipe = pipe
+    # Current BiRefNet remote code loads in fp16 but TRELLIS feeds fp32 -> dtype mismatch.
+    # Run it in fp32 (~1 GB VRAM, fine on T4; T4 fp16 gives no real speedup for one image).
+    rembg = getattr(pipe, 'rembg_model', None)
+    if rembg is not None and hasattr(rembg, 'model'):
+        rembg.model.float()
 
 
 def _rot_y(deg):
