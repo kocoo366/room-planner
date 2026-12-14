@@ -169,5 +169,9 @@ Cutlines:
 - 12/14 (T04) DONE: T20 ping roundtrip web→Supabase→Colab→web = 4.4s (verified by user). Supabase project (Seoul, free): SQL in supabase/001_init (tables, RLS, buckets inputs private/outputs public-read, claim_job), 002_grants (new projects don't auto-grant tables to anon/service_role → explicit grants), 003_claim_types (claim_job(p_types): worker claims only types it has handlers for; others stay pending). Keys: web/.env + GitHub repo variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (publishable key, sb_publishable_); Colab Secrets SUPABASE_URL, SUPABASE_SERVICE_KEY. Worker: worker/loop.py (register(type, fn), requeue running on start) + worker.ipynb (3 cells) + README restart steps. Web: web/src/api/client.ts (createJob, waitForJob, outputUrl) + header ping button.
   Left: test file inputs/test/t.jpg in storage (delete anytime). Next: T05 (ask R5). Still ~2 days behind.
 
+- 12/14 (T05) DONE: verified on T20 (R5): camera capture (input capture=environment) + gallery multi-select; room_layout job (29 photos, rows up15/down14, camera_height 1.2, capture=frames) and furniture3d job created, both pending (handlers at T06/T07). Web: tabs 방 촬영/가구 등록/3D 보기; photos shrunk on-device to long side 1600 JPEG 0.85 (~300KB) before upload; paths inputs/<uuid>/{up,down}/NN.jpg | pano.jpg | photo.jpg; room params add `rows` {up,down}; furniture dims blank → 048 sample medians (web/src/shared/furniture-defaults.ts, TEMP until T10), dims_source user only if all 3 given. Optional 2:1 pano upload (capture=pano).
+  Note: done by Claude Code (not Antigravity) at user request. Browser check skipped (Chrome extension not connected). The room_layout job cbfa5b57… = room1b test input for T07.
+  Next: T06 (ask R6). Still ~2 days behind.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
