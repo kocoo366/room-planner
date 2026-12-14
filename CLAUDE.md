@@ -155,5 +155,10 @@ Cutlines:
   User visual check: 512 loses small parts (gems merged) + worse color/texture → tentative default 1024_cascade, 512 = fast option; confirm at T06 on real furniture (thin chair/desk legs).
   Left: GLB >2MB → T06 tune texture size/webp quality or decimation. Colab install = 32 min/session (CuMesh 17m, o-voxel 8m, FlexGEMM 7m) → DONE: worker/colab_ext_cache.py saved to Drive MyDrive/room-planner/trellis_ext.tar.gz (56MB, py3.13.16 + torch 2.14.1+cu130); restore() refuses on version change → rebuild once + save. Model reload 11s each per stage (consider keeping models if VRAM allows). Next: T03 (ask R8). Blocked: none.
 
+- 12/14 (T03) IN PROGRESS. room1 = small meeting room 4.80×4.30 (walls 1,3 / 2,4), ceiling 2.70, glass door wall4 w0.9 h2.7; camera height: use 1.5 (user decision; measured ~1.2). Photos in captures/room1/{up 13, down 15, pano 2} + tape.json (gitignored). Local .venv (Py3.12, opencv 5.1, torch 2.15 cpu); HorizonNet cloned to C:\dev\_ext\HorizonNet + ckpt mp3d/panos2d3d (HF).
+  Stitch OK: worker/spikes/t03_stitch.py (feature matching fails on white walls/tile ceiling → protocol prior: fixed pitch/row, per-pair NCC yaw, loop closure picks focal ≈2700px full-res, row offset by intensity NCC). Equirect covers polar 39..141° only (±51°).
+  HorizonNet mp3d: FAIL (walls 8.7×14.5, ceiling 3.8). Cause: near wall's ceiling/floor lines outside ±51° (camera ~1m from wall1, beside table) + floor line hidden by table → follows table top.
+  Next: recapture room1 with better protocol (stand ≥1.5m from every wall; rows at ±30-35° tilt, 2 rows; optional 3rd row level), rerun. panos2d3d ckpt load blocked (torch weights_only) → needs user OK or safe_globals. Behind schedule (T03 target 12/12).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
