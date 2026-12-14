@@ -163,6 +163,8 @@ Cutlines:
   Camera height for eval = 1.2 (user 12/14; tape.json updated); app default stays 1.5.
   Tried per-shot pitch/roll from vertical VP (LSD+RANSAC; synthetic test exact) → real photos only 4-8 vertical segments/shot, estimates −45..+55° → reverted. Shots with enough lines say up ≈13°, down ≈−21° → grid choice (15/−25) was roughly right; pitch was NOT the main error.
   Result @true cam 1.2: walls 4.07 (−5%) / 5.94 (+24%) → mean 14.6%; ceiling 1.90 (−30%). HorizonNet ceiling/camera ratio 1.59 vs true 2.25 → floor boundary sits too high (table/chairs hide floor; long axis = table axis). Camera-height cue vs ceiling prior would disagree → M2 confidence "low" → ask one wall length (designed fallback).
+- 12/14 (T03) DONE → GO (user decision, option A). Pipeline works end-to-end (photos → stitched equirect → HorizonNet cuboid → dims); accuracy 14.6% mean wall error on room1b (target 10%) → improve in T07 (floor occlusion handling, ceiling+floor joint fit, M2 confidence + one-wall-length prompt, M3 manual edit as fallback). Capture protocol for T05 UI: portrait, chest height, 2 rows (up ~15-30°, down ~20-30°), ~14 shots/row half overlap, clockwise, stand away from walls.
+  Left: rooms 2-3 for Q2 (R8, by T12); panos2d3d ckpt (weights_only block) optional. Next: T04 (ask R4). 2 days behind → apply cutlines if MVP slips past 12/18.
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
