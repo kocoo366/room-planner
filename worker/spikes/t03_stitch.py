@@ -138,6 +138,7 @@ def main():
     ap.add_argument("--width", type=int, default=2048)
     ap.add_argument("--work_h", type=int, default=600)
     ap.add_argument("--search_w", type=int, default=720)
+    ap.add_argument("--pitches", type=float, nargs="+", default=[15, 20, 25, 30, 35], help="up-row tilt candidates (deg); down row uses negatives")
     a = ap.parse_args()
     t = time.time()
     _, up = load(a.folder, "up", a.work_h)
@@ -147,9 +148,9 @@ def main():
     focals = [f * fscale for f in range(2600, 3700, 100)]
 
     print("up row:")
-    pu, fu, yu, su = solve_row(up, [15, 20, 25], focals, a.search_w)
+    pu, fu, yu, su = solve_row(up, a.pitches, focals, a.search_w)
     print("down row:")
-    pd, fd, yd, sd = solve_row(dn, [-15, -20, -25], [fu], a.search_w)  # same lens -> same focal
+    pd, fd, yd, sd = solve_row(dn, [-p for p in a.pitches], [fu], a.search_w)  # same lens -> same focal
 
     # global yaw offset of down row vs up row (overlap band near horizon)
     W = a.search_w

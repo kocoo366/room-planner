@@ -159,6 +159,8 @@ Cutlines:
   Stitch OK: worker/spikes/t03_stitch.py (feature matching fails on white walls/tile ceiling → protocol prior: fixed pitch/row, per-pair NCC yaw, loop closure picks focal ≈2700px full-res, row offset by intensity NCC). Equirect covers polar 39..141° only (±51°).
   HorizonNet mp3d: FAIL (walls 8.7×14.5, ceiling 3.8). Cause: near wall's ceiling/floor lines outside ±51° (camera ~1m from wall1, beside table) + floor line hidden by table → follows table top.
   Next: recapture room1 with better protocol (stand ≥1.5m from every wall; rows at ±30-35° tilt, 2 rows; optional 3rd row level), rerun. panos2d3d ckpt load blocked (torch weights_only) → needs user OK or safe_globals. Behind schedule (T03 target 12/12).
+- 12/14 (T03) room1b recapture (beside table long side, nearest wall ~1.3m, up 15 / down 14, ~30° tilt). Stitch clean (corners/TV/door continuous). HorizonNet mp3d --force_cuboid, floor @1.5m: 5.09×7.42, ceiling 2.38 (true 4.30×4.80, 2.70 → +18%/+55%/-12%); nearest wall 1.30 = tape ✓. @1.2m: 4.07×5.94. Ceiling-based dims disagree (6.8×10.2) → vertical angles wrong: stitcher picked up pitch 15° (user tilted ~30°); loop closure barely constrains pitch. Floor line partly = table top.
+  Next: per-shot pitch+roll from vertical vanishing point (cv2 LSD, near-vertical segments → up vector in camera frame), keep NCC yaw; rerun room1b. Then decide go/no-go. Open Q for user: tablet height 1.5 vs measured 1.2 for Q2 eval.
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
