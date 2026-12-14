@@ -166,5 +166,8 @@ Cutlines:
 - 12/14 (T03) DONE → GO (user decision, option A). Pipeline works end-to-end (photos → stitched equirect → HorizonNet cuboid → dims); accuracy 14.6% mean wall error on room1b (target 10%) → improve in T07 (floor occlusion handling, ceiling+floor joint fit, M2 confidence + one-wall-length prompt, M3 manual edit as fallback). Capture protocol for T05 UI: portrait, chest height, 2 rows (up ~15-30°, down ~20-30°), ~14 shots/row half overlap, clockwise, stand away from walls.
   Left: rooms 2-3 for Q2 (R8, by T12); panos2d3d ckpt (weights_only block) optional. Next: T04 (ask R4). 2 days behind → apply cutlines if MVP slips past 12/18.
 
+- 12/14 (T04) DONE: T20 ping roundtrip web→Supabase→Colab→web = 4.4s (verified by user). Supabase project (Seoul, free): SQL in supabase/001_init (tables, RLS, buckets inputs private/outputs public-read, claim_job), 002_grants (new projects don't auto-grant tables to anon/service_role → explicit grants), 003_claim_types (claim_job(p_types): worker claims only types it has handlers for; others stay pending). Keys: web/.env + GitHub repo variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (publishable key, sb_publishable_); Colab Secrets SUPABASE_URL, SUPABASE_SERVICE_KEY. Worker: worker/loop.py (register(type, fn), requeue running on start) + worker.ipynb (3 cells) + README restart steps. Web: web/src/api/client.ts (createJob, waitForJob, outputUrl) + header ping button.
+  Left: test file inputs/test/t.jpg in storage (delete anytime). Next: T05 (ask R5). Still ~2 days behind.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
