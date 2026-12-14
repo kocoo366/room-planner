@@ -173,5 +173,9 @@ Cutlines:
   Note: done by Claude Code (not Antigravity) at user request. Browser check skipped (Chrome extension not connected). The room_layout job cbfa5b57… = room1b test input for T07.
   Next: T06 (ask R6). Still ~2 days behind.
 
+- 12/14 (T06) DONE: real photo (회의 의자, T20) → GLB stored + furniture row. 1024_cascade gen 207s (total 222s), 28.7k tris, tex 1024 webp, 1.22 MB (first GLB_STEP (30k,1024) fits ≤2MB). Front = +z verified from colored projections (FRONT_FIX_DEG=0); y-up OK; thin parts (5-star base, armrests, headrest) kept. Code: worker/pipelines/{trellis_setup (cache restore/build, model dl + BiRefNet/fp16 patch, lazy load), furniture3d (preprocess → run → to_glb → normalize per-axis to dims, bottom-center origin, 90° turn if w/d footprint swapped → upload model.glb + thumb.png (BiRefNet cut, black bg) → furniture insert → delete input)}; worker.ipynb cell 3 FURNITURE flag; loop retries failed jobs of handled types once on start.
+  Fixes: BiRefNet remote code now loads fp16 → run it fp32 (rembg.model.float()). Colab runtime moved to Py 3.13.18 → Drive ext cache rebuilt (39 min) and re-saved; expect this again when Colab updates Python/torch.
+  Left: R6 more furniture (5-10, measured dims) for thin desk legs + S2 — user uploads via 가구 등록 tab anytime. Next: T07 (room_layout.py + scale.py; test input = room1b job cbfa5b57…).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
