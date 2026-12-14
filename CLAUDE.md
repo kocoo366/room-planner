@@ -160,7 +160,9 @@ Cutlines:
   HorizonNet mp3d: FAIL (walls 8.7×14.5, ceiling 3.8). Cause: near wall's ceiling/floor lines outside ±51° (camera ~1m from wall1, beside table) + floor line hidden by table → follows table top.
   Next: recapture room1 with better protocol (stand ≥1.5m from every wall; rows at ±30-35° tilt, 2 rows; optional 3rd row level), rerun. panos2d3d ckpt load blocked (torch weights_only) → needs user OK or safe_globals. Behind schedule (T03 target 12/12).
 - 12/14 (T03) room1b recapture (beside table long side, nearest wall ~1.3m, up 15 / down 14, ~30° tilt). Stitch clean (corners/TV/door continuous). HorizonNet mp3d --force_cuboid, floor @1.5m: 5.09×7.42, ceiling 2.38 (true 4.30×4.80, 2.70 → +18%/+55%/-12%); nearest wall 1.30 = tape ✓. @1.2m: 4.07×5.94. Ceiling-based dims disagree (6.8×10.2) → vertical angles wrong: stitcher picked up pitch 15° (user tilted ~30°); loop closure barely constrains pitch. Floor line partly = table top.
-  Next: per-shot pitch+roll from vertical vanishing point (cv2 LSD, near-vertical segments → up vector in camera frame), keep NCC yaw; rerun room1b. Then decide go/no-go. Open Q for user: tablet height 1.5 vs measured 1.2 for Q2 eval.
+  Camera height for eval = 1.2 (user 12/14; tape.json updated); app default stays 1.5.
+  Tried per-shot pitch/roll from vertical VP (LSD+RANSAC; synthetic test exact) → real photos only 4-8 vertical segments/shot, estimates −45..+55° → reverted. Shots with enough lines say up ≈13°, down ≈−21° → grid choice (15/−25) was roughly right; pitch was NOT the main error.
+  Result @true cam 1.2: walls 4.07 (−5%) / 5.94 (+24%) → mean 14.6%; ceiling 1.90 (−30%). HorizonNet ceiling/camera ratio 1.59 vs true 2.25 → floor boundary sits too high (table/chairs hide floor; long axis = table axis). Camera-height cue vs ceiling prior would disagree → M2 confidence "low" → ask one wall length (designed fallback).
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
