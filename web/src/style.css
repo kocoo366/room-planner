@@ -83,3 +83,22 @@ details { margin: 12px 0; } summary { padding: 6px 0; opacity: 0.8; }
 .warn-list .warn { color: #ffc83d; } .warn-list .bad { color: #ff8080; }
 .ok-line { color: #7fd18b; margin: 6px 0; }
 .tools { margin: 10px 0; } .tools .view-bar { padding: 4px 0; }
+/* guided auto-capture overlay */
+.btn.big { padding: 16px 22px; font-size: 18px; }
+.ac { position: fixed; inset: 0; z-index: 100; background: #000; color: #fff; }
+.ac-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.ac-top { position: absolute; top: 0; left: 0; right: 0; padding: 12px 16px; background: linear-gradient(#000c, #0000); text-align: center; }
+.ac-msg { font-size: 26px; font-weight: 700; text-shadow: 0 1px 4px #000; }
+.ac.ok .ac-msg { color: #7fd18b; }
+.ac-sub { font-size: 15px; opacity: 0.85; margin-top: 4px; }
+.ac-progress { font-size: 15px; margin-top: 4px; color: #9cc2ff; }
+.ac-tilt { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.ac-target { position: absolute; left: -90px; width: 180px; height: 0; border-top: 3px dashed #7fd18bcc; }
+.ac-dot { position: absolute; left: -60px; top: -3px; width: 120px; height: 6px; border-radius: 3px; background: #ffc83d; box-shadow: 0 0 6px #000; }
+.ac.ok .ac-dot { background: #7fd18b; }
+.ac-bottom { position: absolute; bottom: 0; left: 0; right: 0; padding: 8px 12px 16px; background: linear-gradient(#0000, #000c); }
+.ac-strip { display: flex; gap: 4px; overflow-x: auto; height: 64px; margin-bottom: 6px; }
+.ac-strip img { height: 64px; border-radius: 4px; }
+.ac-bottom .actions { justify-content: center; }
+.ac-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.ac-flash.on { opacity: 0.6; }

@@ -94,11 +94,12 @@ def encode_jpg(im, max_bytes=MAX_PANO_BYTES):
     return buf
 
 
-def make_pano(images_up, images_down=None, pano=None, log=print):
-    """Either stitch rows or take a given pano; returns (pano BGR 2:1 at PANO_W, info)."""
+def make_pano(images_up, images_down=None, pano=None, log=print, meta=None):
+    """Either stitch rows or take a given pano; returns (pano BGR 2:1 at PANO_W, info).
+    meta: guided-capture per-shot {pitch, roll, yaw} lists {"up": [...], "down": [...]} (params.shots)."""
     if pano is not None:
         return cv2.resize(pano, (PANO_W, PANO_W // 2), interpolation=cv2.INTER_AREA), {"source": "pano"}
-    p, info = stitch.stitch_rows(images_up, images_down or [], width=PANO_W, log=log)
+    p, info = stitch.stitch_rows(images_up, images_down or [], width=PANO_W, log=log, meta=meta)
     info["source"] = "frames"
     return p, info
 
@@ -145,7 +146,8 @@ def handle(sb, job):
         down = sorted(k for k in keys if '/down/' in k)
         if len(up) < MIN_PER_ROW:
             raise ValueError(f'need >= {MIN_PER_ROW} up-row photos, got {len(up)}')
-        pano, sinfo = make_pano([_download(sb, k) for k in up], [_download(sb, k) for k in down])
+        pano, sinfo = make_pano([_download(sb, k) for k in up], [_download(sb, k) for k in down],
+                               meta=params.get('shots') if params.get('guided') else None)
     else:
         raise ValueError(f'unknown capture: {capture}')
 

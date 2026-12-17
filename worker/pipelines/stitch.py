@@ -25,12 +25,15 @@ def resize_h(im, work_h):
     return cv2.resize(im, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
 
 
-def rot(yaw, pitch):
-    """camera->world rotation, OpenCV camera frame (x right, y down, z fwd); world up = -y."""
+def rot(yaw, pitch, roll=0.0):
+    """camera->world rotation, OpenCV camera frame (x right, y down, z fwd); world up = -y.
+    pitch > 0 looks up; roll > 0 turns the camera's x axis toward y (clockwise as seen by the user)."""
     cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
     ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
     rx = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
-    return ry @ rx
+    cr, sr = np.cos(roll), np.sin(roll)
+    rz = np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]])
+    return ry @ rx @ rz
 
 
 def rays(width):
@@ -85,20 +88,24 @@ def best_shift(ea, ma, eb, mb, center, rng):
     return best
 
 
-def row_steps(imgs, f, pitch, W):
+def row_steps(imgs, f, pitch, W, rolls=None, centers=None, rng_deg=14):
+    """pitch: one value (rad) for the row or one per image; rolls (rad) per image or None;
+    centers: expected yaw step (px) per pair (guided capture) or None = W / n."""
     d = rays(W)
-    R = rot(0, pitch)
+    n = len(imgs)
+    pitches = np.broadcast_to(np.asarray(pitch, float), (n,))
+    rolls = np.zeros(n) if rolls is None else np.asarray(rolls, float)
     E, M = [], []
-    for im in imgs:
-        e, w = project(edges(im), f, R, d)
+    for im, p, r in zip(imgs, pitches, rolls):
+        e, w = project(edges(im), f, rot(0, p, r), d)
         E.append(e)
         M.append(w > 0.05)
-    n = len(imgs)
     nominal = int(round(W / n))
     steps, scores = [], []
     for i in range(n):
         j = (i + 1) % n
-        sc, s = best_shift(E[i], M[i], E[j], M[j], nominal, int(W * 14 / 360))
+        c = nominal if centers is None else int(np.clip(round(centers[i]), nominal // 2, nominal * 2))
+        sc, s = best_shift(E[i], M[i], E[j], M[j], c, int(W * rng_deg / 360))
         steps.append(s)
         scores.append(sc)
     return np.array(steps), np.array(scores), E, M
@@ -123,48 +130,126 @@ def solve_row(imgs, pitches, focals, W):
     return p, f, yaws, scores
 
 
-def _row_intensity(imgs, f, p, yaws, d):
+def _close_loop(steps, scores, W):
+    # distribute loop-closure residual over the weakest links
+    steps = steps.astype(float)
+    resid = steps.sum() - W
+    w = 1.0 - np.clip(scores, 0, 1) + 1e-3
+    steps -= resid * w / w.sum()
+    return np.concatenate([[0], np.cumsum(steps[:-1])]) / W * 2 * np.pi
+
+
+def _cost(steps, scores, W):
+    return abs(steps.sum() - W) / W * 360 - 2 * scores.mean()
+
+
+def _cost_guided(steps, scores, W, centers):
+    """Guided: tilt is measured, so pair alignment quality (NCC) is the main signal; loop closure only
+    breaks ties (single aliased matches on repetitive tiles break it; weak matches count as expected)."""
+    if centers is not None:  # aliased matches (repetitive tiles) jump far from the expected step
+        bad = (scores < 0.35) | (np.abs(steps - centers) > 7 / 360 * W)
+        steps = np.where(bad, centers, steps)
+    return -scores.mean() + 0.003 * abs(steps.sum() - W) / W * 360
+
+
+def solve_row_guided(imgs, meta, focals, W, roll_sign=None, offsets=(-4, -2, 0, 2, 4)):
+    """Guided capture: per-shot pitch/roll measured by the accelerometer (deg). Search only a shared pitch
+    offset (sensor/lens mounting bias), the roll sign convention (once) and the focal length."""
+    pm = np.radians([m["pitch"] for m in meta])
+    rm = np.radians([m["roll"] for m in meta])
+    yaw = np.array([m.get("yaw") or 0.0 for m in meta], float)
+    n = len(imgs)
+    # expected steps from preview tracking (rough); last step closes the loop
+    steps_deg = np.append(np.diff(yaw), 360 - (yaw[-1] - yaw[0])) if n > 1 else np.array([360.0])
+    # preview tracking is rough (drift, blank walls): blend with the even split and search a narrower window
+    nominal = 360 / n
+    centers = (0.5 * steps_deg + 0.5 * nominal) / 360 * W if np.all(steps_deg > 0) else None
+    rs = 12
+    f0 = focals[len(focals) // 2]
+    signs = [roll_sign] if roll_sign else [1, -1]
+    best_sign = signs[0]
+    if len(signs) > 1:
+        c = [_cost_guided(*row_steps(imgs, f0, pm, W, s * rm, centers, rs)[:2], W, centers) for s in signs]
+        best_sign = signs[int(np.argmin(c))]
+    best = None
+    for off in offsets:
+        for f in focals:
+            steps, scores, _, _ = row_steps(imgs, f, pm + np.radians(off), W, best_sign * rm, centers, rs)
+            cost = _cost_guided(steps, scores, W, centers)
+            if best is None or cost < best[0]:
+                best = (cost, off, f, steps, scores)
+    _, off, f, steps, scores = best
+    if centers is not None:  # drop aliased matches before closing the loop (they'd skew every yaw)
+        bad = (scores < 0.35) | (np.abs(steps - centers) > 7 / 360 * W)
+        steps = np.where(bad, np.round(centers), steps)
+        scores = np.where(bad, 0.0, scores)
+    return pm + np.radians(off), best_sign * rm, f, _close_loop(steps, scores, W), scores, off, best_sign
+
+
+def _row_intensity(imgs, f, p, yaws, d, rolls=None):
     # intensity, not edges: the up/down overlap is a thin band near the horizon where
     # large shapes (table, TV, door) are more reliable than sparse edges (tested on room1)
     acc = np.zeros(d.shape[:2], np.float32)
     ws = np.zeros(d.shape[:2], np.float32)
-    for im, y in zip(imgs, yaws):
+    n = len(imgs)
+    ps = np.broadcast_to(np.asarray(p, float), (n,))
+    rs = np.zeros(n) if rolls is None else rolls
+    for im, y, pi, ri in zip(imgs, yaws, ps, rs):
         g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
-        e, w = project(g, f, rot(y, np.radians(p)).astype(np.float32), d)
+        e, w = project(g, f, rot(y, pi, ri).astype(np.float32), d)
         acc += e * w
         ws += w
     return acc / np.maximum(ws, 1e-6), ws > 0.05
 
 
-def stitch_rows(up, down, width=2048, work_h=600, search_w=720, pitches=PITCHES, log=print):
-    """up/down: lists of BGR images in capture order. Returns (pano BGR width x width/2, info dict)."""
+def stitch_rows(up, down, width=2048, work_h=600, search_w=720, pitches=PITCHES, log=print, meta=None):
+    """up/down: lists of BGR images in capture order. meta (guided capture): {"up": [{pitch, roll, yaw}],
+    "down": [...]} in degrees, one per image. Returns (pano BGR width x width/2, info dict)."""
     t = time.time()
     up = [resize_h(im, work_h) for im in up]
     down = [resize_h(im, work_h) for im in down]
-    focals = [f * work_h / 3264 for f in FOCALS_3264]
-    log(f"stitch: up {len(up)}, down {len(down)}")
-    pu, fu, yu, su = solve_row(up, pitches, focals, search_w)
-    rows = [(up, fu, pu, yu)]
-    info = {"up_pitch": pu, "focal_3264": round(fu * 3264 / work_h), "up_ncc_min": round(float(su.min()), 3),
-            "up_ncc_mean": round(float(su.mean()), 3)}
+    # focal grid scales with the image aspect (preview frames are 9:16, photos 3:4; same horizontal view)
+    aspect = up[0].shape[1] / up[0].shape[0] / 0.75
+    guided = bool(meta) and all(m.get("pitch") is not None and m.get("roll") is not None
+                                for k in ("up", "down") for m in (meta.get(k) or []))
+    guided = guided and len(meta.get("up") or []) == len(up) and len(meta.get("down") or []) == len(down)
+    log(f"stitch: up {len(up)}, down {len(down)}, guided {guided}")
+    info = {"guided": guided}
+    if guided:
+        focals = [f * aspect * work_h / 3264 for f in range(2700, 3400, 100)]
+        pu, ru, fu, yu, su, off_u, sign = solve_row_guided(up, meta["up"], focals, search_w)
+        info.update({"up_pitch_offset": off_u, "roll_sign": sign, "up_pitch_mean": round(float(np.degrees(pu).mean()), 1)})
+    else:
+        focals = [f * aspect * work_h / 3264 for f in FOCALS_3264]
+        p0, fu, yu, su = solve_row(up, pitches, focals, search_w)
+        pu, ru = np.full(len(up), np.radians(p0)), np.zeros(len(up))
+        info["up_pitch"] = p0
+    rows = [(up, fu, pu, ru, yu)]
+    info.update({"focal_3264": round(fu * 3264 / work_h / aspect), "up_ncc_min": round(float(su.min()), 3), "up_ncc_mean": round(float(su.mean()), 3)})
     if down:
-        pd, fd, yd, sd = solve_row(down, [-p for p in pitches], [fu], search_w)  # same lens -> same focal
+        if guided:  # same lens -> same focal; roll sign found on the up row
+            pd, rd, fd, yd, sd, off_d, _ = solve_row_guided(down, meta["down"], [fu], search_w, roll_sign=sign)
+            info.update({"down_pitch_offset": off_d, "down_pitch_mean": round(float(np.degrees(pd).mean()), 1)})
+        else:
+            p0, fd, yd, sd = solve_row(down, [-p for p in pitches], [fu], search_w)
+            pd, rd = np.full(len(down), np.radians(p0)), np.zeros(len(down))
+            info["down_pitch"] = p0
         d = rays(search_w)
-        eu, mu = _row_intensity(up, fu, pu, yu, d)
-        ed, md = _row_intensity(down, fd, pd, yd, d)
+        eu, mu = _row_intensity(up, fu, pu, yu, d, ru)
+        ed, md = _row_intensity(down, fd, pd, yd, d, rd)
         sc, off = best_shift(eu, mu, ed, md, 0, search_w // 2)
         if sc <= 0.2:  # rows don't overlap (tilted too far apart) or no match -> keep down row unrotated
             off = 0
         yd = yd + off / search_w * 2 * np.pi
-        rows.append((down, fd, pd, yd))
-        info.update({"down_pitch": pd, "down_offset_deg": round(off / search_w * 360, 1), "down_offset_ncc": round(sc, 3), "down_aligned": bool(sc > 0.2),
+        rows.append((down, fd, pd, rd, yd))
+        info.update({"down_offset_deg": round(off / search_w * 360, 1), "down_offset_ncc": round(sc, 3), "down_aligned": bool(sc > 0.2),
                      "down_ncc_min": round(float(sd.min()), 3), "down_ncc_mean": round(float(sd.mean()), 3)})
     d = rays(width)
     acc = np.zeros(d.shape, np.float32)
     ws = np.zeros(d.shape[:2], np.float32)
-    for imgs, f, p, yaws in rows:
-        for im, y in zip(imgs, yaws):
-            o, w = project(im, f, rot(y, np.radians(p)).astype(np.float32), d)
+    for imgs, f, ps, rs, yaws in rows:
+        for im, y, p, r in zip(imgs, yaws, ps, rs):
+            o, w = project(im, f, rot(y, p, r).astype(np.float32), d)
             acc += o.astype(np.float32) * w[..., None]
             ws += w
     pano = (acc / np.maximum(ws, 1e-6)[..., None]).clip(0, 255).astype(np.uint8)

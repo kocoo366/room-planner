@@ -4,6 +4,7 @@ import { createJob, type Job } from '../api/client';
 import { newFolderId, uploadInputs } from '../api/upload';
 import { fileButton, h } from '../shared/dom';
 import { shrinkAll, type Shrunk } from '../shared/image';
+import { openAutoCapture, type ShotMeta } from './auto';
 
 const MIN_PER_ROW = 8;
 
@@ -11,7 +12,7 @@ interface Row {
   key: 'up' | 'down';
   title: string;
   hint: string;
-  shots: Shrunk[];
+  shots: (Shrunk & { meta?: ShotMeta })[];
   list: HTMLElement;
   count: HTMLElement;
 }
@@ -98,7 +99,14 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     try {
       const paths = await uploadInputs(items, (d, t) => (status.textContent = `업로드 중 ${d}/${t}`));
       const params: Record<string, unknown> = { capture: mode, camera_height_m: camH };
-      if (mode === 'frames') params.rows = { up: rows[0].shots.length, down: rows[1].shots.length };
+      if (mode === 'frames') {
+        params.rows = { up: rows[0].shots.length, down: rows[1].shots.length };
+        // guided capture: per-shot tilt (accelerometer) + rough yaw (preview tracking) for the stitcher
+        if (rows.every((r) => r.shots.every((s) => s.meta))) {
+          params.guided = true;
+          params.shots = { up: rows[0].shots.map((s) => s.meta), down: rows[1].shots.map((s) => s.meta) };
+        }
+      }
       const job = await createJob('room_layout', params, paths);
       status.textContent = `작업 등록 완료 ✓ (사진 ${paths.length}장)`;
       onJob(job);
@@ -114,8 +122,24 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
   }
 
   rows.forEach(renderRow);
+  const autoBtn = h('button', {
+    type: 'button', class: 'btn primary big',
+    onclick: () => {
+      if (busy) return;
+      openAutoCapture((res) => {
+        rows[0].shots = res.up;
+        rows[1].shots = res.down;
+        rows.forEach(renderRow);
+        status.textContent = `자동 촬영 완료: 위 ${res.up.length}장, 아래 ${res.down.length}장. 태블릿 높이를 확인하고 업로드하세요.`;
+      });
+    },
+  }, '📷 자동 촬영 시작 (추천)');
   root.replaceChildren(
     h('h2', {}, '방 촬영'),
+    h('section', { class: 'row' },
+      h('div', { class: 'hint' }, '방 가운데쯤에 서서 태블릿을 세로로 가슴 높이에 드세요. 화면 안내대로 위로 한 바퀴, 아래로 한 바퀴 천천히 돌면 자동으로 찍힙니다.'),
+      h('div', { class: 'actions' }, autoBtn)),
+    h('h3', {}, '직접 찍기 / 갤러리에서 고르기'),
     h(
       'ul',
       { class: 'guide' },
