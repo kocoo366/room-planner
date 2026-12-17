@@ -1,1 +1,161 @@
-"""room_layout pipeline — implemented in later tasks (see CLAUDE.md §7)."""
+"""room_layout: room photos (2 rows, rotate in place) or a 2:1 pano -> room.json (M1 + M2).
+
+Contract (CLAUDE.md section 3):
+  params {"capture":"frames|pano","camera_height_m":1.5, "rows":{"up":n,"down":n}}
+  input_paths inputs/<id>/{up,down}/NN.jpg | inputs/<id>/pano.jpg
+  result = room.json {"version":1,"unit":"m","up":"y","floor_polygon","ceiling_height","openings",
+                      "scale":{...},"texture":{"panorama_path","camera_position"},"user_corrected":false}
+          + room_id, layout_path, debug
+Geometry: meters, Y-up, right-handed. Plan coords (x, z) with the camera at the pano centre:
+  lon = (u - 0.5) * 2pi; plan direction (sin lon, -cos lon) -> pano centre column (first shot) looks to -z.
+  floor_polygon: corners in capture order (clockwise turn = increasing lon), positive shoelace area in
+  (x, z) like the contract example; wall i = vertex i -> i+1; wall 0 = the wall the first shot faced.
+  Translated so min x = min z = 0; texture.camera_position is the pano centre in room coords.
+
+    from pipelines import room_layout
+    room_layout.setup()                       # clones HorizonNet + downloads ckpt (~330 MB) once
+    loop.register('room_layout', room_layout.handle)
+"""
+import json
+import math
+import time
+
+import cv2
+import numpy as np
+
+from pipelines import horizon, scale, stitch
+
+PANO_W = 2048
+MAX_PANO_BYTES = 1024 * 1024
+MIN_PER_ROW = 6
+
+
+def setup(repo_dir=None, ckpt_path=None):
+    horizon.setup(repo_dir, ckpt_path)
+
+
+def build_room(cor_id, z0, z1, camera_height_m):
+    """HorizonNet corners -> room dict (without texture path). Uses ceiling corners (HorizonNet derives
+    the layout shape from the ceiling boundary; floor only fixes z1)."""
+    floor_cam = -z1  # camera-to-floor in HorizonNet units
+    ceil_units = (z0 - z1) / floor_cam
+    corners = sorted(((u - 0.5) * 2 * math.pi, (0.5 - v) * math.pi) for u, v in cor_id[0::2])  # (lon, lat)
+    lons = [c[0] for c in corners]
+    # The camera stands inside the room, so consecutive corners are < 180 deg apart. If not, the cuboid fit
+    # moved the corners far from the detected wall-wall peaks (distorted pano) -> don't trust the scale.
+    consistent = bool(np.diff(lons + [lons[0] + 2 * math.pi]).max() < math.pi)
+    sc = scale.estimate(camera_height_m, ceil_units, force_low=not consistent)
+    m = sc.pop('meters_per_unit')
+    pts = []
+    for lon, lat in corners:
+        d = z0 / math.tan(max(lat, 1e-3)) / floor_cam * m
+        pts.append((d * math.sin(lon), -d * math.cos(lon)))
+    # wall 0 = wall crossing lon 0 (first shot): start at the last corner with lon <= 0
+    neg = [i for i, l in enumerate(lons) if l <= 0]
+    i0 = neg[-1] if neg else len(pts) - 1
+    pts = pts[i0:] + pts[:i0]
+    xs, zs = [p[0] for p in pts], [p[1] for p in pts]
+    mx, mz = min(xs), min(zs)
+    poly = [[round(x - mx, 3), round(z - mz, 3)] for x, z in pts]
+    walls = [round(math.dist(poly[i], poly[(i + 1) % len(poly)]), 3) for i in range(len(poly))]
+    return {
+        "version": 1,
+        "unit": "m",
+        "up": "y",
+        "floor_polygon": poly,
+        "ceiling_height": round(ceil_units * m, 3),
+        "openings": [],  # HorizonNet finds no doors/windows -> added in the room editor (M3)
+        "scale": sc,
+        "texture": {"panorama_path": None, "camera_position": [round(-mx, 3), round(m, 3), round(-mz, 3)],
+                    "pano_forward": [0, -1]},
+        "user_corrected": False,
+        "wall_lengths": walls,
+        "layout_consistent": consistent,
+    }
+
+
+def draw_layout(pano, cor_id):
+    """Debug overlay (1024x512): wall-wall lines + ceiling/floor corner points."""
+    im = cv2.resize(pano, (1024, 512), interpolation=cv2.INTER_AREA)
+    for k in range(0, len(cor_id), 2):
+        (u, vc), (_, vf) = cor_id[k], cor_id[k + 1]
+        x = int(u * 1024)
+        cv2.line(im, (x, int(vc * 512)), (x, int(vf * 512)), (0, 255, 0), 2)
+        cv2.circle(im, (x, int(vc * 512)), 5, (0, 0, 255), -1)
+        cv2.circle(im, (x, int(vf * 512)), 5, (255, 0, 0), -1)
+    return im
+
+
+def encode_jpg(im, max_bytes=MAX_PANO_BYTES):
+    for q in (88, 80, 70, 60, 50):
+        buf = cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, q])[1].tobytes()
+        if len(buf) <= max_bytes:
+            return buf
+    return buf
+
+
+def make_pano(images_up, images_down=None, pano=None, log=print):
+    """Either stitch rows or take a given pano; returns (pano BGR 2:1 at PANO_W, info)."""
+    if pano is not None:
+        return cv2.resize(pano, (PANO_W, PANO_W // 2), interpolation=cv2.INTER_AREA), {"source": "pano"}
+    p, info = stitch.stitch_rows(images_up, images_down or [], width=PANO_W, log=log)
+    info["source"] = "frames"
+    return p, info
+
+
+def process(pano, camera_height_m):
+    cor_id, z0, z1, kind = horizon.infer(pano)
+    room = build_room(cor_id, z0, z1, camera_height_m)
+    return room, cor_id, {"layout": kind, "z0": z0, "z1": round(z1, 3), "corners": len(cor_id) // 2}
+
+
+def _key(path):
+    if not path.startswith('inputs/'):
+        raise ValueError(f'input path must start with inputs/: {path}')
+    return path[len('inputs/'):]
+
+
+def _download(sb, key):
+    buf = np.frombuffer(sb.storage.from_('inputs').download(key), np.uint8)
+    im = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    if im is None:
+        raise ValueError(f'not an image: {key}')
+    return im
+
+
+def handle(sb, job):
+    t0 = time.time()
+    jid = job['id']
+    params = job.get('params') or {}
+    cam_h = float(params.get('camera_height_m') or 1.5)
+    if not 0.5 <= cam_h <= 2.5:
+        raise ValueError(f'camera_height_m out of range: {cam_h}')
+    keys = [_key(p) for p in (job.get('input_paths') or [])]
+    capture = params.get('capture', 'frames')
+    if capture == 'pano':
+        if len(keys) != 1:
+            raise ValueError('capture=pano needs exactly 1 input')
+        pano, sinfo = make_pano(None, pano=_download(sb, keys[0]))
+    elif capture == 'frames':
+        up = sorted(k for k in keys if '/up/' in k)
+        down = sorted(k for k in keys if '/down/' in k)
+        if len(up) < MIN_PER_ROW:
+            raise ValueError(f'need >= {MIN_PER_ROW} up-row photos, got {len(up)}')
+        pano, sinfo = make_pano([_download(sb, k) for k in up], [_download(sb, k) for k in down])
+    else:
+        raise ValueError(f'unknown capture: {capture}')
+
+    room, cor_id, hinfo = process(pano, cam_h)
+    out = sb.storage.from_('outputs')
+    pano_key = f'{jid}/pano.jpg'
+    out.upload(pano_key, encode_jpg(pano), {'content-type': 'image/jpeg', 'upsert': 'true'})
+    layout_key = f'{jid}/layout.jpg'
+    out.upload(layout_key, encode_jpg(draw_layout(pano, cor_id), 300 * 1024), {'content-type': 'image/jpeg', 'upsert': 'true'})
+    room['texture']['panorama_path'] = f'outputs/{pano_key}'
+    out.upload(f'{jid}/room.json', json.dumps(room).encode(), {'content-type': 'application/json', 'upsert': 'true'})
+    name = params.get('name') or f"방 {time.strftime('%m-%d %H:%M')}"
+    row = sb.table('rooms').insert({'job_id': jid, 'name': name, 'room': room}).execute().data[0]
+    sb.storage.from_('inputs').remove(keys)  # free-tier storage: processed photos are deleted
+    print(f"  room {room['wall_lengths']} ceil {room['ceiling_height']} conf {room['scale']['confidence']}", flush=True)
+    return {**room, 'room_id': row['id'], 'layout_path': f'outputs/{layout_key}',
+            'debug': {'stitch': sinfo, 'horizon': hinfo, 'seconds': round(time.time() - t0, 1)}}
