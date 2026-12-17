@@ -47,8 +47,16 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     busy = true;
     try {
       const shots = await shrinkAll(files, (d, t) => (status.textContent = `사진 줄이는 중 ${d}/${t}`));
-      // gallery multi-select order is not guaranteed -> order by capture time
-      if (sortByTime) shots.sort((a, b) => a.takenAt - b.takenAt || a.name.localeCompare(b.name));
+      // gallery multi-select order is not guaranteed -> order by capture time. Camera file names carry it
+      // (IMG_20261214_160600.jpg); lastModified from the Android picker is unreliable (T07: scrambled row).
+      if (sortByTime) {
+        const stamped = shots.every((s) => /\d{8}_\d{6}/.test(s.name));
+        shots.sort((a, b) =>
+          stamped
+            ? a.name.localeCompare(b.name, undefined, { numeric: true })
+            : a.takenAt - b.takenAt || a.name.localeCompare(b.name, undefined, { numeric: true }),
+        );
+      }
       r.shots.push(...shots);
       status.textContent = '';
     } catch (e) {

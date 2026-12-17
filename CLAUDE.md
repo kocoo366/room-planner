@@ -177,5 +177,12 @@ Cutlines:
   Fixes: BiRefNet remote code now loads fp16 → run it fp32 (rembg.model.float()). Colab runtime moved to Py 3.13.18 → Drive ext cache rebuilt (39 min) and re-saved; expect this again when Colab updates Python/torch.
   Left: R6 more furniture (5-10, measured dims) for thin desk legs + S2 — user uploads via 가구 등록 tab anytime. Next: T07 (room_layout.py + scale.py; test input = room1b job cbfa5b57…).
 
+- 12/17 (T07) DONE: room_layout on Colab: job cc0f87f1 (29 photos) -> room.json + rooms row in 74s (stitch 44s). Code: worker/pipelines/{stitch (from t03 spike), horizon (HorizonNet mp3d, pinned commit, ckpt from HF, own inference w/o inference.py; distutils shim), scale (cues camera_height + ceiling prior temp 2.6, |ln ratio| <=0.05 high, <=0.12 medium else low -> final = camera cue only), room_layout (ceiling corners -> plan, wall 0 = wall the first shot faced, CCW = positive shoelace in (x,z) like the contract example, cam at pano centre, pano.jpg <=1MB + layout.jpg debug)}; notebook cell 3b; scripts/eval_room.py (local Q2). Synthetic room test exact.
+  Accuracy (room1b, local, cam 1.2): walls 5.60/3.78/5.54/3.76 vs 4.8/4.3 -> mean 14.2%, ceiling 1.87 (-31%); cuboid fit puts corners >180 deg apart (camera outside) -> new flag layout_consistent=false forces confidence low. Root cause = stitch: per-shot pitch/roll unknown (one pitch per row, 5 deg grid), handheld turn moves the camera (parallax), poles empty. Tried: filling empty poles, general (non-cuboid) layout -> worse, not kept.
+  Colab run was much worse than local on the same photos (up-row NCC 0.18 vs 0.49; TV/door doubled): local test with app-like 1600px shrink is fine -> gallery order from Android picker lastModified scrambled the row. Fixed: web sorts by timestamped file name (IMG_yyyymmdd_hhmmss). Re-upload from T20 to verify.
+  T20 has an accelerometer (auto-rotate works) -> idea in section 11.
+  Next: T08 (room shell + editor M3; low confidence -> ask one wall length). Behind: MVP cutline 12/18 -> S1/S2/Could likely dropped.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
+- (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
