@@ -103,9 +103,13 @@ def make_pano(images_up, images_down=None, pano=None, log=print):
     return p, info
 
 
-def process(pano, camera_height_m):
+def process(pano, camera_height_m, stitch_info=None):
     cor_id, z0, z1, kind = horizon.infer(pano)
     room = build_room(cor_id, z0, z1, camera_height_m)
+    if stitch_info and stitch_info.get('down_aligned') is False:  # up/down rows not joined -> scale unreliable
+        room['scale']['confidence'] = 'low'
+        room['capture_warning'] = 'rows_not_overlapping'
+
     return room, cor_id, {"layout": kind, "z0": z0, "z1": round(z1, 3), "corners": len(cor_id) // 2}
 
 
@@ -145,7 +149,7 @@ def handle(sb, job):
     else:
         raise ValueError(f'unknown capture: {capture}')
 
-    room, cor_id, hinfo = process(pano, cam_h)
+    room, cor_id, hinfo = process(pano, cam_h, sinfo)
     out = sb.storage.from_('outputs')
     pano_key = f'{jid}/pano.jpg'
     out.upload(pano_key, encode_jpg(pano), {'content-type': 'image/jpeg', 'upsert': 'true'})

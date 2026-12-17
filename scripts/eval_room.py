@@ -41,7 +41,7 @@ def main():
     else:
         load = lambda sub: [imread(p) for p in sorted(glob.glob(os.path.join(a.folder, sub, '*.jpg')))]
         pano, sinfo = room_layout.make_pano(load('up'), load('down'))
-    room, cor_id, hinfo = room_layout.process(pano, cam)
+    room, cor_id, hinfo = room_layout.process(pano, cam, sinfo)
     out = os.path.join(a.folder, 'out')
     os.makedirs(out, exist_ok=True)
     cv2.imencode('.jpg', room_layout.draw_layout(pano, cor_id))[1].tofile(os.path.join(out, 'layout.jpg'))

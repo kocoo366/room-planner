@@ -153,9 +153,11 @@ def stitch_rows(up, down, width=2048, work_h=600, search_w=720, pitches=PITCHES,
         eu, mu = _row_intensity(up, fu, pu, yu, d)
         ed, md = _row_intensity(down, fd, pd, yd, d)
         sc, off = best_shift(eu, mu, ed, md, 0, search_w // 2)
+        if sc <= 0.2:  # rows don't overlap (tilted too far apart) or no match -> keep down row unrotated
+            off = 0
         yd = yd + off / search_w * 2 * np.pi
         rows.append((down, fd, pd, yd))
-        info.update({"down_pitch": pd, "down_offset_deg": round(off / search_w * 360, 1), "down_offset_ncc": round(sc, 3),
+        info.update({"down_pitch": pd, "down_offset_deg": round(off / search_w * 360, 1), "down_offset_ncc": round(sc, 3), "down_aligned": bool(sc > 0.2),
                      "down_ncc_min": round(float(sd.min()), 3), "down_ncc_mean": round(float(sd.mean()), 3)})
     d = rays(width)
     acc = np.zeros(d.shape, np.float32)

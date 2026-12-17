@@ -21,8 +21,8 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
   let busy = false;
 
   const rows: Row[] = [
-    { key: 'up', title: '① 위쪽 한 바퀴', hint: '태블릿을 약 20~30° 위로 기울여, 천장과 벽이 만나는 선이 보이게', shots: [], list: h('div', { class: 'thumbs' }), count: h('span', { class: 'count' }) },
-    { key: 'down', title: '② 아래쪽 한 바퀴', hint: '같은 자리·같은 높이에서 약 20~30° 아래로 기울여, 바닥과 벽이 만나는 선이 보이게', shots: [], list: h('div', { class: 'thumbs' }), count: h('span', { class: 'count' }) },
+    { key: 'up', title: '① 위쪽 한 바퀴', hint: '태블릿을 약 20° 위로 기울여 (30° 넘지 않게), 천장과 벽이 만나는 선이 보이게', shots: [], list: h('div', { class: 'thumbs' }), count: h('span', { class: 'count' }) },
+    { key: 'down', title: '② 아래쪽 한 바퀴', hint: '같은 자리·같은 높이에서 약 20° 아래로 기울여 (30° 넘지 않게), 바닥과 벽이 만나는 선이 보이게. 위·아래 사진이 눈높이 부분에서 겹쳐야 이어 붙일 수 있어요', shots: [], list: h('div', { class: 'thumbs' }), count: h('span', { class: 'count' }) },
   ];
 
   function renderRow(r: Row) {
