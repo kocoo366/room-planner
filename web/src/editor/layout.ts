@@ -145,7 +145,19 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   function model(f: FurnitureRow): Promise<THREE.Group | null> {
     if (!f.glb_path) return Promise.resolve(null);
     if (!cache.has(f.id)) {
-      cache.set(f.id, loader.loadAsync(outputUrl(f.glb_path)).then((g) => g.scene).catch(() => null));
+      cache.set(f.id, loader.loadAsync(outputUrl(f.glb_path)).then((g) => {
+        // TRELLIS.2 GLBs come with metallic ~0.9 (texture) -> without an environment map they render almost
+        // black/flat. Office furniture is mostly fabric/plastic/wood: treat as non-metal.
+        g.scene.traverse((o) => {
+          const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+          if (mat && 'metalness' in mat) {
+            mat.metalness = 0;
+            mat.metalnessMap = null;
+            mat.needsUpdate = true;
+          }
+        });
+        return g.scene;
+      }).catch(() => null));
     }
     return cache.get(f.id)!;
   }
