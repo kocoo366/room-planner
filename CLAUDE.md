@@ -183,6 +183,10 @@ Cutlines:
   T20 has an accelerometer (auto-rotate works) -> idea in section 11.
   Next: T08 (room shell + editor M3; low confidence -> ask one wall length). Behind: MVP cutline 12/18 -> S1/S2/Could likely dropped.
 
+- 12/17 (T08) code done, T20 check pending: tab 방 편집 = web/src/room/{model.ts (room.json types + pure edits: scale whole room by one measured wall -> scale.user_wall, set one wall length keeping right angles, move/split/remove vertex, doors/windows, finalize = contract orientation + user_corrected), shell.ts (floor + walls with opening holes; reused by T09), editor.ts (SVG plan drag w/ 5cm grid + axis snap, side panel, 3D preview on-demand render, undo, save to rooms, "새 방 직접 그리기" manual fallback)}, api/rooms.ts. Model functions tested with node (13 checks). Browser check skipped (Chrome extension not connected). S1 texture not done (cutline).
+  T07 follow-up: 2nd T20 capture (camera, 13/12 shots) tilted ~35 deg -> rows didn't overlap (down_offset_ncc -1) -> garbage 2.0x2.2 m; now flagged (down_aligned false -> confidence low) and capture hint says ~20 deg, max 30.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
+- (12/17, user) guided auto-capture: live camera (getUserMedia) + orientation sensors -> app auto-shoots at each yaw/tilt slot and guides (slower / tilt up / down), like phone pano mode; stores pitch/roll per shot. Subsumes the accelerometer idea; fixes both UX (manual 29 taps) and stitch accuracy (Q2). Risks: T20 gyro/compass unknown (yaw may need frame-to-frame image tracking), video-frame resolution vs 8MP photo. Estimate ~1.5 sessions (UI + stitcher using measured tilt). Candidate first task after T09 (before T12 freeze).

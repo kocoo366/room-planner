@@ -1,0 +1,392 @@
+// T08 room editor (M3): plan view (SVG) with draggable corners, wall lengths, doors/windows, ceiling height,
+// one-wall-length scale fix (M2 low confidence), 3D preview, save to rooms. Also the manual fallback (new room).
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { h } from '../shared/dom';
+import { createViewer } from '../shared/viewer';
+import { createRoom, listRooms, saveRoom, type RoomRow } from '../api/rooms';
+import {
+  addOpening, clone, defaultRoom, finalize, isSimple, moveVertex, normalize, removeVertex, round, scaleRoom,
+  setWallLength, signedArea, splitWall, wallEnds, wallLength, type RoomJson, type Vec2,
+} from './model';
+import { buildShell, disposeGroup, roomCenter } from './shell';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const GRID = 0.05; // drag snap (m)
+const AXIS_SNAP = 0.12; // snap to a neighbour's x or z (keeps right angles)
+const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
+
+type Sel = { kind: 'wall'; i: number } | { kind: 'vertex'; i: number } | null;
+
+function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+
+function numInput(value: number, step: number, onChange: (v: number) => void, min = 0): HTMLInputElement {
+  const inp = h('input', { type: 'number', step, min, value: round(value, 2) });
+  inp.addEventListener('change', () => {
+    const v = parseFloat(inp.value);
+    if (Number.isFinite(v) && v >= min) onChange(v);
+  });
+  return inp;
+}
+
+export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
+  let rows: RoomRow[] = [];
+  let current: RoomRow | null = null;
+  let room: RoomJson | null = null;
+  let sel: Sel = null;
+  let dirty = false;
+  const undo: string[] = [];
+
+  // ---------- layout ----------
+  const picker = h('select', {});
+  const nameInput = h('input', { type: 'text', placeholder: '방 이름', style: 'width:140px' });
+  const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
+  const undoBtn = h('button', { type: 'button', class: 'btn' }, '되돌리기');
+  const newBtn = h('button', { type: 'button', class: 'btn ghost' }, '새 방 직접 그리기');
+  const status = h('div', { class: 'status' });
+  const banner = h('div', { class: 'banner' });
+  const svg = svgEl('svg', { class: 'plan' });
+  const plan = svgEl('g', {});
+  svg.append(plan);
+  const view3d = h('div', { class: 'room3d' });
+  const panel = h('div', { class: 'room-panel' });
+  root.append(
+    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, newBtn),
+    status,
+    banner,
+    h('div', { class: 'room-edit' }, h('div', { class: 'plan-box' }, svg), h('div', { class: 'side' }, view3d, panel)),
+  );
+
+  // ---------- 3D preview (render on demand: weak tablet GPU) ----------
+  const { renderer, scene, camera } = createViewer(view3d);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = false;
+  const render = () => renderer.render(scene, camera);
+  controls.addEventListener('change', render);
+  new ResizeObserver(() => requestAnimationFrame(render)).observe(view3d);
+  let shell: THREE.Group | null = null;
+  function update3d(frame = false) {
+    if (!room) return;
+    if (shell) {
+      scene.remove(shell);
+      disposeGroup(shell);
+    }
+    shell = buildShell(room, { selectedWall: sel?.kind === 'wall' ? sel.i : null });
+    scene.add(shell);
+    if (frame) {
+      const { cx, cz, size } = roomCenter(room);
+      controls.target.set(cx, room.ceiling_height * 0.3, cz);
+      camera.position.set(cx + size * 0.9, size * 1.1, cz + size * 1.2);
+      controls.update();
+    }
+    render();
+  }
+
+  // ---------- state helpers ----------
+  function edit(fn: (r: RoomJson) => void, opts: { frame?: boolean } = {}) {
+    if (!room) return;
+    undo.push(JSON.stringify(room));
+    if (undo.length > 50) undo.shift();
+    fn(room);
+    dirty = true;
+    fitView();
+    renderAll(opts.frame);
+  }
+  undoBtn.onclick = () => {
+    const prev = undo.pop();
+    if (!prev) return;
+    room = JSON.parse(prev);
+    sel = null;
+    dirty = true;
+    fitView();
+    renderAll();
+  };
+
+  // ---------- plan (SVG) ----------
+  let vb = { x: 0, y: 0, w: 5, h: 5 };
+  function fitView() {
+    if (!room) return;
+    const xs = room.floor_polygon.map((p) => p[0]);
+    const zs = room.floor_polygon.map((p) => p[1]);
+    const pad = 0.9;
+    const x0 = Math.min(...xs) - pad;
+    const z0 = Math.min(...zs) - pad;
+    vb = { x: x0, y: z0, w: Math.max(...xs) + pad - x0, h: Math.max(...zs) + pad - z0 };
+    svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  }
+  const unit = () => Math.max(vb.w, vb.h) / 40; // ~ size of UI marks in meters
+
+  function renderPlan() {
+    plan.replaceChildren();
+    if (!room) return;
+    const P = room.floor_polygon;
+    const u = unit();
+    const sign = signedArea(P) >= 0 ? 1 : -1;
+    plan.append(svgEl('polygon', { points: P.map((p) => p.join(',')).join(' '), class: isSimple(P) ? 'floor' : 'floor bad' }));
+    // walls: wide invisible hit line + visible line + length label
+    P.forEach((_, i) => {
+      const [a, b] = wallEnds(room!, i);
+      const L = wallLength(room!, i);
+      const on = sel?.kind === 'wall' && sel.i === i;
+      const hit = svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'wall-hit', 'stroke-width': u * 1.6 });
+      hit.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        sel = { kind: 'wall', i };
+        renderAll();
+      });
+      plan.append(svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: on ? 'wall on' : 'wall', 'stroke-width': u * (on ? 0.5 : 0.3) }), hit);
+      for (const o of room!.openings.filter((x) => x.wall_index === i)) {
+        const t0 = o.offset / L;
+        const t1 = (o.offset + o.width) / L;
+        plan.append(svgEl('line', {
+          x1: a[0] + (b[0] - a[0]) * t0, y1: a[1] + (b[1] - a[1]) * t0, x2: a[0] + (b[0] - a[0]) * t1, y2: a[1] + (b[1] - a[1]) * t1,
+          class: `opening ${o.type}`, 'stroke-width': u * 0.6,
+        }));
+      }
+      const nx = (sign * (b[1] - a[1])) / (L || 1);
+      const nz = (-sign * (b[0] - a[0])) / (L || 1);
+      const t = svgEl('text', { x: (a[0] + b[0]) / 2 + nx * u * 1.6, y: (a[1] + b[1]) / 2 + nz * u * 1.6, 'font-size': u * 1.1, class: on ? 'len on' : 'len' });
+      t.textContent = `${L.toFixed(2)}m`;
+      t.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        sel = { kind: 'wall', i };
+        renderAll();
+      });
+      plan.append(t);
+    });
+    // camera position (pano centre)
+    const c = room.texture?.camera_position;
+    if (c) plan.append(svgEl('circle', { cx: c[0], cy: c[2], r: u * 0.4, class: 'cam' }));
+    // vertices
+    P.forEach((p, k) => {
+      const on = sel?.kind === 'vertex' && sel.i === k;
+      const dot = svgEl('circle', { cx: p[0], cy: p[1], r: u * (on ? 0.8 : 0.6), class: on ? 'vtx on' : 'vtx' });
+      const hit = svgEl('circle', { cx: p[0], cy: p[1], r: u * 1.6, class: 'vtx-hit' });
+      hit.addEventListener('pointerdown', (e) => startDrag(e, k));
+      plan.append(dot, hit);
+    });
+  }
+
+  // drag a corner (pointer captured on the persistent <svg>)
+  let drag: { k: number; before: string } | null = null;
+  function toPlan(e: PointerEvent): Vec2 {
+    const m = svg.getScreenCTM();
+    if (!m) return [0, 0];
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return [p.x, p.y];
+  }
+  function startDrag(e: PointerEvent, k: number) {
+    e.stopPropagation();
+    e.preventDefault();
+    sel = { kind: 'vertex', i: k };
+    drag = { k, before: JSON.stringify(room) };
+    svg.setPointerCapture(e.pointerId);
+    renderAll();
+  }
+  svg.addEventListener('pointermove', (e) => {
+    if (!drag || !room) return;
+    let [x, z] = toPlan(e);
+    x = Math.round(x / GRID) * GRID;
+    z = Math.round(z / GRID) * GRID;
+    const P = room.floor_polygon;
+    for (const nb of [P[(drag.k - 1 + P.length) % P.length], P[(drag.k + 1) % P.length]]) {
+      if (Math.abs(x - nb[0]) < AXIS_SNAP) x = nb[0];
+      if (Math.abs(z - nb[1]) < AXIS_SNAP) z = nb[1];
+    }
+    moveVertex(room, drag.k, [round(x), round(z)]);
+    renderPlan();
+  });
+  const endDrag = () => {
+    if (!drag || !room) return;
+    if (drag.before !== JSON.stringify(room)) {
+      undo.push(drag.before);
+      dirty = true;
+    }
+    drag = null;
+    normalize(room);
+    fitView();
+    renderAll();
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+  svg.addEventListener('pointerdown', () => {
+    sel = null;
+    renderAll();
+  });
+
+  // ---------- side panel ----------
+  function renderPanel() {
+    panel.replaceChildren();
+    if (!room) return;
+    panel.append(h('div', { class: 'field' }, h('label', {}, '천장 높이 (m)'), numInput(room.ceiling_height, 0.01, (v) => edit((r) => (r.ceiling_height = v)), 1.8)));
+    if (!sel) {
+      panel.append(h('p', { class: 'hint' }, '벽(선)이나 꼭짓점(점)을 누르면 고칠 수 있어요. 꼭짓점은 끌어서 옮깁니다.'));
+      return;
+    }
+    if (sel.kind === 'vertex') {
+      const k = sel.i;
+      panel.append(
+        h('h3', {}, `꼭짓점 ${k + 1}`),
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => removeVertex(r, k)), disabled: room.floor_polygon.length <= 3 }, '꼭짓점 삭제')),
+      );
+      return;
+    }
+    const i = sel.i;
+    const L = wallLength(room, i);
+    let target = L;
+    const lenInput = numInput(L, 0.01, (v) => (target = v), 0.3);
+    lenInput.addEventListener('input', () => (target = parseFloat(lenInput.value) || L));
+    panel.append(
+      h('h3', {}, `벽 ${i + 1} (지금 ${L.toFixed(2)}m)`),
+      h('div', { class: 'field' }, h('label', {}, '실제 길이 (m)'), lenInput),
+      h('div', { class: 'actions' },
+        h('button', {
+          type: 'button', class: 'btn primary',
+          onclick: () => edit((r) => {
+            const f = target / L;
+            scaleRoom(r, f);
+            r.scale = { ...(r.scale ?? {}), user_wall: { wall_index: i, length_m: target, factor: round(f) } };
+          }, { frame: true }),
+        }, '방 전체 크기 맞추기'),
+        h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => setWallLength(r, i, target)) }, '이 벽만 바꾸기'),
+      ),
+      h('p', { class: 'hint' }, '처음엔 줄자로 잰 벽 하나로 "방 전체 크기 맞추기"를 하고, 모양이 틀린 곳만 "이 벽만 바꾸기"나 꼭짓점 끌기로 고치세요.'),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => addOpening(r, i, 'door')) }, '+ 문'),
+        h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => addOpening(r, i, 'window')) }, '+ 창문'),
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => edit((r) => splitWall(r, i)) }, '벽 나누기 (꼭짓점 추가)'),
+      ),
+    );
+    room.openings.forEach((o, oi) => {
+      if (o.wall_index !== i) return;
+      const set = (k: 'offset' | 'width' | 'height' | 'sill') => (v: number) => edit((r) => (r.openings[oi][k] = v));
+      panel.append(h('div', { class: 'row' },
+        h('div', { class: 'row-head' }, o.type === 'door' ? '문' : '창문',
+          h('button', { type: 'button', class: 'btn ghost small', onclick: () => edit((r) => r.openings.splice(oi, 1)) }, '삭제')),
+        h('div', { class: 'field' },
+          h('label', {}, '벽 시작점에서 (m)'), numInput(o.offset, 0.05, set('offset')), ' ',
+          h('label', {}, '폭'), numInput(o.width, 0.05, set('width'), 0.2)),
+        h('div', { class: 'field' },
+          h('label', {}, '높이'), numInput(o.height, 0.05, set('height'), 0.2), ' ',
+          h('label', {}, '바닥에서'), numInput(o.sill, 0.05, set('sill'))),
+      ));
+    });
+  }
+
+  function renderBanner() {
+    const c = room?.scale?.confidence;
+    banner.replaceChildren();
+    banner.className = 'banner';
+    if (!room) return;
+    if (room.user_corrected || room.scale?.user_wall) {
+      banner.textContent = '사용자가 고친 방입니다.';
+      return;
+    }
+    if (!c) return;
+    banner.classList.add(c);
+    banner.textContent = c === 'low'
+      ? '크기 신뢰도 낮음: 줄자로 벽 하나를 재서, 그 벽을 누르고 "방 전체 크기 맞추기"를 해 주세요.'
+      : `크기 신뢰도 ${CONF_LABEL[c]}. 필요하면 벽을 눌러 고칠 수 있어요.`;
+  }
+
+  function renderAll(frame = false) {
+    renderPlan();
+    renderPanel();
+    renderBanner();
+    update3d(frame);
+    saveBtn.disabled = !current || !dirty;
+    undoBtn.disabled = undo.length === 0;
+  }
+
+  // ---------- load / save ----------
+  function load(row: RoomRow | null) {
+    current = row;
+    room = row ? clone(row.room) : null;
+    if (room) room.openings ??= [];
+    sel = null;
+    dirty = false;
+    undo.length = 0;
+    nameInput.value = row?.name ?? '';
+    fitView();
+    renderAll(true);
+    status.textContent = row ? '' : '아직 방이 없습니다. [방 촬영]에서 찍거나 "새 방 직접 그리기"를 누르세요.';
+  }
+
+  async function refresh() {
+    try {
+      rows = await listRooms();
+      const keep = current?.id;
+      picker.replaceChildren(...rows.map((r) => h('option', { value: r.id }, `${r.name ?? '방'} · ${new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`)));
+      const pick = rows.find((r) => r.id === keep) ?? rows[0] ?? null;
+      if (pick) picker.value = pick.id;
+      if (!dirty || !current) load(pick);
+    } catch (e) {
+      status.textContent = (e as Error).message;
+    }
+  }
+
+  picker.onchange = () => {
+    if (dirty && !confirmDiscard()) {
+      picker.value = current?.id ?? '';
+      return;
+    }
+    load(rows.find((r) => r.id === picker.value) ?? null);
+  };
+  nameInput.oninput = () => {
+    dirty = true;
+    saveBtn.disabled = !current;
+  };
+  // no browser confirm() dialogs: a second tap within 4 s confirms
+  let discardArmed = 0;
+  function confirmDiscard(): boolean {
+    if (Date.now() - discardArmed < 4000) return true;
+    discardArmed = Date.now();
+    status.textContent = '저장하지 않은 변경이 있어요. 한 번 더 고르면 버리고 이동합니다.';
+    return false;
+  }
+
+  saveBtn.onclick = async () => {
+    if (!current || !room) return;
+    if (!isSimple(room.floor_polygon)) {
+      status.textContent = '벽이 서로 교차해요. 꼭짓점을 옮겨 고친 뒤 저장하세요.';
+      return;
+    }
+    saveBtn.disabled = true;
+    status.textContent = '저장 중…';
+    try {
+      const out = finalize(clone(room));
+      current = await saveRoom(current.id, out, nameInput.value.trim() || undefined);
+      rows = rows.map((r) => (r.id === current!.id ? current! : r));
+      room = clone(current.room);
+      dirty = false;
+      status.textContent = '저장했습니다 ✓';
+      renderAll();
+    } catch (e) {
+      status.textContent = (e as Error).message;
+      saveBtn.disabled = false;
+    }
+  };
+
+  newBtn.onclick = async () => {
+    newBtn.disabled = true;
+    try {
+      const row = await createRoom(defaultRoom(), `직접 그린 방 ${new Date().toLocaleDateString('ko-KR')}`);
+      rows.unshift(row);
+      picker.prepend(h('option', { value: row.id }, row.name ?? '방'));
+      picker.value = row.id;
+      load(row);
+      status.textContent = '4×3m 방을 만들었어요. 벽을 눌러 실제 길이로 고치세요.';
+    } catch (e) {
+      status.textContent = (e as Error).message;
+    } finally {
+      newBtn.disabled = false;
+    }
+  };
+
+  return { refresh };
+}

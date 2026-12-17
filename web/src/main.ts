@@ -4,6 +4,7 @@ import { createJob, waitForJob } from './api/client';
 import { mountRoomCapture } from './capture/room';
 import { mountFurnitureRegister } from './furniture/register';
 import { mountJobsPanel } from './shared/jobs-panel';
+import { mountRoomEditor } from './room/editor';
 
 const view = document.getElementById('view')!;
 const info = document.getElementById('info')!;
@@ -48,12 +49,14 @@ const panels = Array.from(document.querySelectorAll<HTMLElement>('.jobs-box')).m
 const refreshJobs = () => panels.forEach((p) => p.refresh());
 mountRoomCapture(document.getElementById('room')!, refreshJobs);
 mountFurnitureRegister(document.getElementById('furniture')!, refreshJobs);
+const roomEditor = mountRoomEditor(document.getElementById('roomedit')!);
 
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#tabs button'));
 function show(tab: string) {
   tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll<HTMLElement>('.page').forEach((p) => p.classList.toggle('on', p.id === `page-${tab}`));
-  if (tab !== 'view') refreshJobs();
+  if (tab === 'roomedit') roomEditor.refresh();
+  else if (tab !== 'view') refreshJobs();
   location.hash = tab;
 }
 tabs.forEach((b) => (b.onclick = () => show(b.dataset.tab!)));

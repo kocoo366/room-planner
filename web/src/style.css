@@ -36,3 +36,23 @@ details { margin: 12px 0; } summary { padding: 6px 0; opacity: 0.8; }
 .jobs { list-style: none; padding: 0; margin: 0; font-size: 14px; }
 .job { display: flex; justify-content: space-between; padding: 6px 8px; border-bottom: 1px solid #333; }
 .job.done span:last-child { color: #7fd18b; } .job.error span:last-child { color: #ff8080; }
+
+/* T08 room editor */
+.room-edit { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; }
+@media (orientation: portrait), (max-width: 760px) { .room-edit { grid-template-columns: 1fr; } }
+.plan-box { background: #26282c; border-radius: 10px; }
+.plan { display: block; width: 100%; height: 62vh; touch-action: none; user-select: none; }
+.plan .floor { fill: #3b4250; stroke: none; } .plan .floor.bad { fill: #5a2f33; }
+.plan .wall { stroke: #ddd; stroke-linecap: round; } .plan .wall.on { stroke: #4f8cff; }
+.plan .wall-hit { stroke: transparent; stroke-linecap: round; cursor: pointer; }
+.plan .opening.door { stroke: #ffb84f; } .plan .opening.window { stroke: #6fd3ff; }
+.plan .len { fill: #ddd; text-anchor: middle; dominant-baseline: middle; } .plan .len.on { fill: #9cc2ff; font-weight: 700; }
+.plan .vtx { fill: #fff; } .plan .vtx.on { fill: #4f8cff; } .plan .vtx-hit { fill: transparent; cursor: grab; }
+.plan .cam { fill: #ff6b6b; }
+.room3d { height: 30vh; min-height: 200px; border-radius: 10px; overflow: hidden; }
+.room3d canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.room-panel .field input[type='number'] { width: 76px; }
+.banner { margin: 0 0 8px; padding: 0; border-radius: 8px; font-size: 15px; }
+.banner:not(:empty) { padding: 8px 12px; background: #2b2d31; }
+.banner.low { background: #5a3b1e; } .banner.medium { background: #3a3d2a; } .banner.high { background: #22402c; }
+.btn.small { padding: 4px 10px; font-size: 14px; margin-left: 8px; }
