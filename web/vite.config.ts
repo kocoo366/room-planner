@@ -9,5 +9,6 @@ export default defineConfig({
       (process.env.GITHUB_SHA ?? 'local').slice(0, 7),
     ),
   },
+  server: { fs: { allow: ['..'] } }, // data/derived/*.json lives outside web/
   build: { target: 'es2020', chunkSizeWarningLimit: 1000 },
 });

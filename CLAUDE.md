@@ -194,6 +194,9 @@ Cutlines:
 - 12/17 (T09) DONE = MVP done (before 12/18 cutline -> S1/S2 stay): T20 add chair, drag, save layout OK (user). Chair looked odd: GLB metallic ~0.88 (TRELLIS texture) renders dark without env map -> web forces metalness 0 on load (worker unchanged). User: usability issues to be collected and fixed later.
   Next: T10 (048 stats, ask R7) or guided auto-capture (section 11) -> user decides.
 
+- 12/17 (T10) DONE: scripts/aihub_048_stats.py on TL6.S06 (unzipped by user; 46 office spaces, 5587 label JSONs, labels only) -> data/derived/furniture_dims.json (median m: desk 1.40x0.82x0.74 n55, table 1.23x0.49x0.70 n237, chair 0.65x0.63x0.92 n986, storage 0.68x0.40x0.65 n86, sofa 1.56x0.87x0.74 n49, partition 0.83x0.05x1.30 n7; filters: plausible single-piece widths, merged desk clusters dropped (180), partitions only near-axis-aligned d<=0.15 since rotated bbox inflates d) + room_priors.json (ceiling median 2.845, p10 2.50, p90 3.50, std_log 0.127, 52 rooms; door h 2.21). Web defaults read the JSON (+ note "048 n개 중간값"); worker scale: inverse-variance cue fusion (camera sigma 0.07, prior 0.127), confidence high <=0.5 sigma, medium <=1 sigma.
+  Note: 048 office ceilings vary a lot (+-13%) -> ceiling cue is weak; one-wall-length prompt stays the main fix. Chair GLB: left back support modeled as a cylinder (single-photo guess of unseen side; Q1 will quantify). Next: guided auto-capture (user decided to do it) then T11 (R9).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

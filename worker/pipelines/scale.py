@@ -2,29 +2,30 @@
 
 The layout comes in "floor units" (camera-to-floor distance = 1). Cues give meters per unit:
   (a) camera_height: the user's camera height (default 1.5 m)            -> s_a = camera_height_m
-  (b) ceiling_prior_048: estimated ceiling height should match the 048 ceiling distribution
+  (b) ceiling_prior_048: estimated ceiling height should match the 048 office ceiling distribution
                                                                           -> s_b = prior_median / ceiling_units
 Estimates are reported as factors relative to (a) (contract: {"camera_height":1.0,"ceiling_prior_048":...}).
-Agreement of the cues = confidence. If they disagree (low), we keep the measured cue (a) and the web app
-asks the user for one wall length (then the room is rescaled, user_corrected=true).
-Prior: data/derived/room_priors.json (T10). Until then a temporary 2.6 m median (CLAUDE.md T07).
+Each cue has a log-scale uncertainty: (a) SIGMA_CAMERA (hand-held height ~ +-7 %), (b) the prior's std of
+ln(ceiling) from 048 (T10: 0.127). Combined in log space with inverse-variance weights.
+Confidence from the cues' disagreement d = |ln(s_b / s_a)| vs the combined sigma:
+  d <= 0.5 sigma high, <= 1 sigma medium, else low. Low -> keep the measured cue (a); the web app asks
+the user for one wall length (room editor rescales, scale.user_wall).
+Prior: data/derived/room_priors.json (scripts/aihub_048_stats.py); temporary 2.6 m if missing.
 """
 import json
 import math
 import os
 
-TEMP_CEILING_PRIOR = {"median": 2.6, "source": "temp_T07"}
+TEMP_CEILING_PRIOR = {"median": 2.6, "std_log": 0.12, "source": "temp_T07"}
 PRIORS_PATH = os.path.join(os.path.dirname(__file__), '..', '..', 'data', 'derived', 'room_priors.json')
-# |ln(s_b / s_a)| thresholds
-HIGH_MAX = 0.05
-MEDIUM_MAX = 0.12
+SIGMA_CAMERA = 0.07
 
 
 def ceiling_prior():
     try:
         with open(PRIORS_PATH, encoding='utf-8') as f:
             c = json.load(f)['ceiling_height']
-        return {"median": float(c['median']), "source": "048"}
+        return {"median": float(c['median']), "std_log": float(c['std_log']), "source": "048"}
     except (OSError, KeyError, ValueError, TypeError):
         return dict(TEMP_CEILING_PRIOR)
 
@@ -37,15 +38,18 @@ def estimate(camera_height_m, ceiling_units, force_low=False):
     s_b = prior['median'] / ceiling_units
     r = s_b / s_a
     dev = abs(math.log(r))
+    sig_b = prior['std_log']
+    sigma = math.hypot(SIGMA_CAMERA, sig_b)
     if force_low:
         conf = 'low'
-    elif dev <= HIGH_MAX:
+    elif dev <= 0.5 * sigma:
         conf = 'high'
-    elif dev <= MEDIUM_MAX:
+    elif dev <= sigma:
         conf = 'medium'
     else:
         conf = 'low'
-    final = math.sqrt(r) if conf != 'low' else 1.0  # geometric mean of the cues, or measured cue only
+    w_b = (1 / sig_b ** 2) / (1 / SIGMA_CAMERA ** 2 + 1 / sig_b ** 2)  # weight of the prior cue
+    final = math.exp(w_b * math.log(r)) if conf != 'low' else 1.0
     return {
         "camera_height_m": s_a,
         "estimates": {"camera_height": 1.0, "ceiling_prior_048": round(r, 3)},

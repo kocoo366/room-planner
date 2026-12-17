@@ -19,9 +19,14 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
     h: h('input', { type: 'number', min: '1', max: '500', step: '1', inputmode: 'numeric' }),
   };
 
+  const defaultNote = h('div', { class: 'hint' });
   function showDefaults() {
     const d = defaultDims(catSelect.value as Category);
     for (const k of ['w', 'd', 'h'] as const) dimInputs[k].placeholder = `기본 ${Math.round(d[k] * 100)}`;
+    const n = CATEGORIES.find((c) => c.id === catSelect.value)?.n ?? 0;
+    defaultNote.textContent = n
+      ? `기본값 = 실제 사무실 3D 스캔(AI Hub 048) ${n}개의 중간값. 줄자로 재서 넣으면 더 정확해요.`
+      : '이 종류는 스캔 자료가 없어 임시 기본값을 써요. 가능하면 직접 재서 넣어 주세요.';
   }
   catSelect.addEventListener('change', showDefaults);
   showDefaults();
@@ -103,6 +108,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
       h('label', {}, '가로 ', dimInputs.w),
       h('label', {}, '깊이 ', dimInputs.d),
       h('label', {}, '높이 ', dimInputs.h),
+      defaultNote,
     ),
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: submit }, '업로드하고 3D 만들기')),
     status,

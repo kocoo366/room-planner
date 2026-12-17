@@ -1,0 +1,21 @@
+{
+ "source": {
+  "dataset": "AI Hub 048 실내 공간 3D 종합 데이터",
+  "subset": "TL6.S06 (Office)",
+  "spaces": 46,
+  "label_files": 5587
+ },
+ "ceiling_height": {
+  "median": 2.845,
+  "p10": 2.498,
+  "p25": 2.63,
+  "p75": 3.004,
+  "p90": 3.498,
+  "std_log": 0.1272,
+  "n_rooms": 52
+ },
+ "door_height": {
+  "median": 2.21,
+  "n": 118
+ }
+}

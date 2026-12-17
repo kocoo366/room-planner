@@ -1,5 +1,7 @@
 // Furniture categories (contract enum) + default dims in meters.
-// TEMP: medians from the 6-space 048 sample (CLAUDE.md section 5). T10 replaces with data/derived/furniture_dims.json.
+// Defaults = medians of AI Hub 048 office scans (scripts/aihub_048_stats.py -> data/derived/furniture_dims.json, T10).
+import dims048 from '../../../data/derived/furniture_dims.json';
+
 export type Category = 'desk' | 'table' | 'chair' | 'storage' | 'sofa' | 'partition' | 'other';
 export interface Dims {
   w: number;
@@ -7,15 +9,16 @@ export interface Dims {
   h: number;
 }
 
-export const CATEGORIES: { id: Category; label: string; dims: Dims }[] = [
-  { id: 'desk', label: '책상', dims: { w: 1.43, d: 0.78, h: 0.72 } },
-  { id: 'table', label: '테이블', dims: { w: 1.8, d: 0.58, h: 0.75 } },
-  { id: 'chair', label: '의자', dims: { w: 0.65, d: 0.61, h: 0.8 } },
-  { id: 'storage', label: '수납장', dims: { w: 0.7, d: 0.45, h: 1.31 } },
-  { id: 'sofa', label: '소파', dims: { w: 1.59, d: 0.52, h: 0.47 } },
-  { id: 'partition', label: '파티션', dims: { w: 1.3, d: 0.06, h: 1.21 } },
-  { id: 'other', label: '기타', dims: { w: 1.0, d: 0.5, h: 1.0 } },
+const prior = dims048.categories as Partial<Record<Category, Dims & { n: number }>>;
+const LABELS: [Category, string][] = [
+  ['desk', '책상'], ['table', '테이블'], ['chair', '의자'], ['storage', '수납장'], ['sofa', '소파'], ['partition', '파티션'], ['other', '기타'],
 ];
+const FALLBACK: Dims = { w: 1.0, d: 0.5, h: 1.0 }; // 'other': no 048 class
+
+export const CATEGORIES: { id: Category; label: string; dims: Dims; n: number }[] = LABELS.map(([id, label]) => {
+  const p = prior[id];
+  return { id, label, dims: p ? { w: p.w, d: p.d, h: p.h } : { ...FALLBACK }, n: p?.n ?? 0 };
+});
 
 export function defaultDims(c: Category): Dims {
   return { ...CATEGORIES.find((x) => x.id === c)!.dims };
