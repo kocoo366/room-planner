@@ -1,0 +1,381 @@
+// T09 layout editor (M5): place furniture GLBs in a room, drag on the floor, rotate about y, collision +
+// aisle (<0.9 m) warnings, save layouts.scene. Render on demand (weak tablet GPU).
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { h } from '../shared/dom';
+import { createViewer } from '../shared/viewer';
+import { outputUrl } from '../api/client';
+import { listRooms, type RoomRow } from '../api/rooms';
+import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
+import { buildShell, disposeGroup, roomCenter } from '../room/shell';
+import { CATEGORIES } from '../shared/furniture-defaults';
+import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
+
+const GRID = 0.05;
+const COLORS = { normal: 0x9aa0a6, selected: 0x4f8cff, aisle: 0xffc83d, bad: 0xff5050 };
+
+interface Placed {
+  key: string;
+  f: FurnitureRow;
+  x: number;
+  z: number;
+  deg: number;
+  group: THREE.Group; // position/rotation; holds model + hit box
+  outline: THREE.LineLoop;
+}
+
+const catLabel = (c: string) => CATEGORIES.find((x) => x.id === c)?.label ?? c;
+const snap = (v: number) => Math.round(v / GRID) * GRID;
+const normDeg = (d: number) => ((Math.round(d) % 360) + 360) % 360;
+
+export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): { refresh: () => void } {
+  let rooms: RoomRow[] = [];
+  let furniture: FurnitureRow[] = [];
+  let layouts: LayoutRow[] = [];
+  let room: RoomRow | null = null;
+  let layout: LayoutRow | null = null;
+  let placed: Placed[] = [];
+  let selected: Placed | null = null;
+  let warnings: Warning[] = [];
+  let dirty = false;
+  let seq = 0;
+
+  // ---------- DOM ----------
+  const roomPick = h('select', {});
+  const layoutPick = h('select', {});
+  const nameInput = h('input', { type: 'text', placeholder: '배치 이름', style: 'width:120px' });
+  const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
+  const topBtn = h('button', { type: 'button', class: 'btn' }, '위에서 보기');
+  const status = h('div', { class: 'status' });
+  const view = h('div', { class: 'layout3d' });
+  const selBox = h('div', { class: 'height-box' });
+  const warnBox = h('div', {});
+  const catalog = h('div', { class: 'catalog' });
+  const panel = h('div', { class: 'room-panel' }, warnBox, h('h3', {}, '가구 추가 (누르면 방 가운데에 놓여요)'), catalog, toolsSlot ?? '');
+  root.classList.add('room-root');
+  root.append(
+    h('div', { class: 'actions' }, roomPick, layoutPick, nameInput, saveBtn, topBtn),
+    status,
+    h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
+  );
+
+  // ---------- Three ----------
+  const { renderer, scene, camera } = createViewer(view);
+  const render = () => renderer.render(scene, camera);
+  new ResizeObserver(() => requestAnimationFrame(render)).observe(view);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  sun.position.set(3, 6, 4);
+  scene.add(sun);
+  const itemsRoot = new THREE.Group();
+  scene.add(itemsRoot);
+  let shell: THREE.Group | null = null;
+
+  const raycaster = new THREE.Raycaster();
+  const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const ndc = new THREE.Vector2();
+  function ray(e: PointerEvent) {
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+  }
+  function floorPoint(e: PointerEvent): THREE.Vector3 | null {
+    ray(e);
+    return raycaster.ray.intersectPlane(floorPlane, new THREE.Vector3());
+  }
+
+  // our pointerdown must run BEFORE OrbitControls' (registered first) so a furniture drag disables orbiting
+  let drag: { p: Placed; dx: number; dz: number; id: number } | null = null;
+  let down: { x: number; y: number; hit: boolean } | null = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (drag) return; // second finger during a drag: ignore
+    ray(e);
+    const hits = raycaster.intersectObjects(placed.map((p) => p.group.getObjectByName('hit')!), false);
+    const p = hits.length ? placed.find((q) => q.group.getObjectByName('hit') === hits[0].object) ?? null : null;
+    down = { x: e.clientX, y: e.clientY, hit: !!p };
+    if (!p) return;
+    const fp = floorPoint(e);
+    select(p);
+    controls.enabled = false;
+    drag = { p, dx: fp ? p.x - fp.x : 0, dz: fp ? p.z - fp.z : 0, id: e.pointerId };
+    renderer.domElement.setPointerCapture(e.pointerId);
+  });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const fp = floorPoint(e);
+    if (!fp) return;
+    const p = drag.p;
+    p.x = snap(fp.x + drag.dx);
+    p.z = snap(fp.z + drag.dz);
+    p.group.position.set(p.x, 0, p.z);
+    dirty = true;
+    recheck();
+  });
+  const up = (e: PointerEvent) => {
+    if (drag && e.pointerId === drag.id) {
+      drag = null;
+      controls.enabled = true;
+      renderSide();
+    } else if (down && !down.hit && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8 && selected) {
+      select(null); // plain tap on empty space
+    }
+    down = null;
+  };
+  renderer.domElement.addEventListener('pointerup', up);
+  renderer.domElement.addEventListener('pointercancel', up);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.maxPolarAngle = Math.PI / 2 - 0.05; // stay above the floor
+  controls.addEventListener('change', render);
+
+  function frameRoom(top = false) {
+    if (!room) return;
+    const { cx, cz, size } = roomCenter(room.room);
+    controls.target.set(cx, 0, cz);
+    if (top) camera.position.set(cx, size * 1.9, cz + 0.01);
+    else camera.position.set(cx + size * 0.2, size * 1.25, cz + size * 1.15);
+    controls.update();
+    render();
+  }
+  topBtn.onclick = () => frameRoom(true);
+
+  // ---------- furniture models ----------
+  const loader = new GLTFLoader();
+  const cache = new Map<string, Promise<THREE.Group | null>>();
+  function model(f: FurnitureRow): Promise<THREE.Group | null> {
+    if (!f.glb_path) return Promise.resolve(null);
+    if (!cache.has(f.id)) {
+      cache.set(f.id, loader.loadAsync(outputUrl(f.glb_path)).then((g) => g.scene).catch(() => null));
+    }
+    return cache.get(f.id)!;
+  }
+
+  function addPlaced(f: FurnitureRow, x: number, z: number, deg: number): Placed {
+    const { w, d, h: ht } = f.dims_m;
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    group.rotation.y = (deg * Math.PI) / 180;
+    // placeholder box until the GLB arrives (also the tap target)
+    const ph = new THREE.Mesh(new THREE.BoxGeometry(w, ht, d), new THREE.MeshStandardMaterial({ color: 0x8899aa, transparent: true, opacity: 0.5 }));
+    ph.position.y = ht / 2;
+    ph.name = 'placeholder';
+    group.add(ph);
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(w, ht, d), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    hit.position.y = ht / 2;
+    hit.name = 'hit';
+    group.add(hit);
+    const outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: COLORS.normal }));
+    itemsRoot.add(group, outline);
+    const p: Placed = { key: `i${++seq}`, f, x, z, deg, group, outline };
+    placed.push(p);
+    model(f).then((m) => {
+      if (!m || !placed.includes(p)) return;
+      group.remove(ph);
+      disposeGroup(ph);
+      group.add(m.clone(true));
+      render();
+    });
+    return p;
+  }
+
+  function removePlaced(p: Placed) {
+    itemsRoot.remove(p.group, p.outline);
+    p.outline.geometry.dispose();
+    placed = placed.filter((q) => q !== p);
+    if (selected === p) selected = null;
+  }
+
+  // ---------- checks ----------
+  function recheck() {
+    if (!room) return;
+    warnings = checkLayout(room.room.floor_polygon, placed.map((p) => ({ key: p.key, fp: footprint(p.f.dims_m.w, p.f.dims_m.d, p.x, p.z, p.deg), aisle: p.f.category !== 'chair' })));
+    for (const p of placed) {
+      const fp = footprint(p.f.dims_m.w, p.f.dims_m.d, p.x, p.z, p.deg);
+      p.outline.geometry.setFromPoints(fp.map(([x, z]) => new THREE.Vector3(x, 0.01, z)));
+      const mine = warnings.filter((w) => w.a === p.key || w.b === p.key);
+      const color = mine.some((w) => w.kind !== 'aisle') ? COLORS.bad : mine.length ? COLORS.aisle : p === selected ? COLORS.selected : COLORS.normal;
+      (p.outline.material as THREE.LineBasicMaterial).color.setHex(p === selected && color === COLORS.normal ? COLORS.selected : color);
+    }
+    renderWarnings();
+    saveBtn.disabled = !room || !dirty;
+    render();
+  }
+
+  function label(key?: string): string {
+    if (!key) return '벽';
+    const p = placed.find((q) => q.key === key);
+    if (!p) return '?';
+    const same = placed.filter((q) => q.f.id === p.f.id);
+    const nm = p.f.name || catLabel(p.f.category);
+    return same.length > 1 ? `${nm} ${same.indexOf(p) + 1}` : nm;
+  }
+
+  function renderWarnings() {
+    warnBox.replaceChildren();
+    if (!placed.length) return;
+    if (!warnings.length) {
+      warnBox.append(h('p', { class: 'ok-line' }, '✓ 겹침 없음, 통로 모두 0.9m 이상'));
+      return;
+    }
+    warnBox.append(h('ul', { class: 'warn-list' }, ...warnings.map((w) => {
+      const t = w.kind === 'outside' ? `${label(w.a)}: 방 밖으로 나감`
+        : w.kind === 'overlap' ? `${label(w.a)} ↔ ${label(w.b)}: 겹침`
+        : `${label(w.a)} ↔ ${label(w.b)}: 통로 ${w.gap!.toFixed(2)}m (${AISLE_MIN}m 이상 권장)`;
+      return h('li', { class: w.kind === 'aisle' ? 'warn' : 'bad' }, t);
+    })));
+  }
+
+  // ---------- selection panel ----------
+  function select(p: Placed | null) {
+    selected = p;
+    renderSide();
+    recheck();
+  }
+  function rotate(by: number) {
+    if (!selected) return;
+    selected.deg = normDeg(selected.deg + by);
+    selected.group.rotation.y = (selected.deg * Math.PI) / 180;
+    dirty = true;
+    renderSide();
+    recheck();
+  }
+  function renderSide() {
+    selBox.replaceChildren();
+    if (!selected) {
+      selBox.append(h('span', { class: 'hint' }, '가구를 누르면 선택돼요. 누른 채 끌면 옮겨지고, 빈 곳을 끌면 시점이 돌아요.'));
+      return;
+    }
+    const p = selected;
+    const { w, d, h: ht } = p.f.dims_m;
+    selBox.append(
+      h('div', { style: 'font-weight:600' }, `${label(p.key)} · ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}cm · ${p.deg}°`),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'btn', onclick: () => rotate(-90) }, '↺ 90°'),
+        h('button', { type: 'button', class: 'btn', onclick: () => rotate(-15) }, '↺ 15°'),
+        h('button', { type: 'button', class: 'btn', onclick: () => rotate(15) }, '↻ 15°'),
+        h('button', { type: 'button', class: 'btn', onclick: () => rotate(90) }, '↻ 90°'),
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => { removePlaced(p); dirty = true; renderSide(); recheck(); } }, '빼기'),
+      ),
+    );
+  }
+
+  function renderCatalog() {
+    catalog.replaceChildren();
+    if (!furniture.length) {
+      catalog.append(h('p', { class: 'hint' }, '완성된 가구가 없어요. [가구 등록]에서 사진을 올리고 Colab 작업자를 켜 주세요.'));
+      return;
+    }
+    for (const f of furniture) {
+      const { w, d, h: ht } = f.dims_m;
+      catalog.append(h('button', {
+        type: 'button', class: 'cat-item',
+        onclick: () => {
+          if (!room) return;
+          const { cx, cz } = roomCenter(room.room);
+          select(addPlaced(f, snap(cx), snap(cz), 0));
+          dirty = true;
+          recheck();
+        },
+      },
+      f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '' }) : '',
+      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))));
+    }
+  }
+
+  // ---------- load / save ----------
+  function clearItems() {
+    for (const p of [...placed]) removePlaced(p);
+    selected = null;
+  }
+
+  function loadLayout(row: LayoutRow | null) {
+    clearItems();
+    layout = row;
+    nameInput.value = row?.name ?? `배치 ${layouts.length + 1}`;
+    let missing = 0;
+    for (const it of row?.scene.items ?? []) {
+      const f = furniture.find((x) => x.id === it.furniture_id);
+      if (!f) { missing++; continue; }
+      addPlaced(f, it.position[0], it.position[2], it.rotation_y_deg);
+    }
+    dirty = false;
+    status.textContent = missing ? `가구 ${missing}개를 찾을 수 없어 뺐어요.` : '';
+    renderSide();
+    recheck();
+  }
+
+  async function loadRoom(r: RoomRow | null) {
+    room = r;
+    if (shell) {
+      scene.remove(shell);
+      disposeGroup(shell);
+      shell = null;
+    }
+    clearItems();
+    if (!r) {
+      status.textContent = '방이 없어요. [방 촬영] 또는 [방 편집]에서 먼저 방을 만드세요.';
+      render();
+      return;
+    }
+    shell = buildShell(r.room, { wallOpacity: 0.25 });
+    scene.add(shell);
+    frameRoom();
+    layouts = await listLayouts(r.id);
+    layoutPick.replaceChildren(h('option', { value: '' }, '+ 새 배치'), ...layouts.map((l) => h('option', { value: l.id }, l.name ?? '배치')));
+    layoutPick.value = layouts[0]?.id ?? '';
+    loadLayout(layouts[0] ?? null);
+  }
+
+  roomPick.onchange = () => loadRoom(rooms.find((r) => r.id === roomPick.value) ?? null).catch((e) => (status.textContent = e.message));
+  layoutPick.onchange = () => loadLayout(layouts.find((l) => l.id === layoutPick.value) ?? null);
+  nameInput.oninput = () => {
+    dirty = true;
+    saveBtn.disabled = !room;
+  };
+
+  saveBtn.onclick = async () => {
+    if (!room) return;
+    saveBtn.disabled = true;
+    const scene_: Scene = {
+      version: 1,
+      room_id: room.id,
+      items: placed.map((p) => ({ furniture_id: p.f.id, position: [+p.x.toFixed(3), 0, +p.z.toFixed(3)], rotation_y_deg: p.deg })),
+    };
+    try {
+      const row = await saveLayout(layout?.id ?? null, room.id, nameInput.value.trim() || '배치', scene_);
+      if (!layout) {
+        layouts.unshift(row);
+        layoutPick.append(h('option', { value: row.id }, row.name ?? '배치'));
+      } else {
+        layouts = layouts.map((l) => (l.id === row.id ? row : l));
+        const opt = Array.from(layoutPick.options).find((o) => o.value === row.id);
+        if (opt) opt.textContent = row.name ?? '배치';
+      }
+      layout = row;
+      layoutPick.value = row.id;
+      dirty = false;
+      status.textContent = warnings.length ? `저장했습니다 (경고 ${warnings.length}개 있음)` : '저장했습니다 ✓';
+    } catch (e) {
+      status.textContent = (e as Error).message;
+      saveBtn.disabled = false;
+    }
+  };
+
+  async function refresh() {
+    if (dirty) return; // keep unsaved work when coming back to the tab
+    try {
+      [rooms, furniture] = await Promise.all([listRooms(), listFurniture()]);
+      renderCatalog();
+      const keep = room?.id;
+      roomPick.replaceChildren(...rooms.map((r) => h('option', { value: r.id }, r.name ?? '방')));
+      const pick = rooms.find((r) => r.id === keep) ?? rooms[0] ?? null;
+      if (pick) roomPick.value = pick.id;
+      await loadRoom(pick);
+    } catch (e) {
+      status.textContent = (e as Error).message;
+    }
+  }
+
+  renderSide();
+  return { refresh };
+}

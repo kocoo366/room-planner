@@ -1,30 +1,15 @@
 import * as THREE from 'three';
-import { createViewer } from './shared/viewer';
 import { createJob, waitForJob } from './api/client';
 import { mountRoomCapture } from './capture/room';
 import { mountFurnitureRegister } from './furniture/register';
 import { mountJobsPanel } from './shared/jobs-panel';
+import { h } from './shared/dom';
 import { mountRoomEditor } from './room/editor';
 import { mountSensorCheck } from './shared/sensor-check';
+import { mountLayoutEditor } from './editor/layout';
 
-const view = document.getElementById('view')!;
 const info = document.getElementById('info')!;
-const { renderer, scene, camera } = createViewer(view);
-
-// T01 smoke test: 1 m cube sitting on the floor (bottom at y=0)
-const cube = new THREE.Mesh(
-  new THREE.BoxGeometry(1, 1, 1),
-  new THREE.MeshStandardMaterial({ color: 0x4f8cff }),
-);
-cube.position.y = 0.5;
-scene.add(cube);
-
 info.textContent = `v${__APP_VERSION__} · three r${THREE.REVISION}`;
-
-renderer.setAnimationLoop((t) => {
-  cube.rotation.y = t / 1000;
-  renderer.render(scene, camera);
-});
 
 // T04: web -> Supabase -> Colab worker -> web roundtrip
 const pingBtn = document.getElementById('ping') as HTMLButtonElement;
@@ -51,6 +36,9 @@ const refreshJobs = () => panels.forEach((p) => p.refresh());
 mountRoomCapture(document.getElementById('room')!, refreshJobs);
 mountFurnitureRegister(document.getElementById('furniture')!, refreshJobs);
 mountSensorCheck(document.getElementById('sensor')!);
+// T09: layout editor in the 3D tab; ping + sensor tools move into its side panel
+const tools = h('details', { class: 'tools' }, h('summary', {}, '도구 (연결 테스트 · 센서 확인)'), document.querySelector('.view-bar')!);
+const layoutEditor = mountLayoutEditor(document.getElementById('view')!, tools);
 const roomEditor = mountRoomEditor(document.getElementById('roomedit')!);
 
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#tabs button'));
@@ -58,6 +46,7 @@ function show(tab: string) {
   tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll<HTMLElement>('.page').forEach((p) => p.classList.toggle('on', p.id === `page-${tab}`));
   if (tab === 'roomedit') roomEditor.refresh();
+  else if (tab === 'view') layoutEditor.refresh();
   else if (tab !== 'view') refreshJobs();
   location.hash = tab;
 }

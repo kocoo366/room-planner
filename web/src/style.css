@@ -38,7 +38,7 @@ details { margin: 12px 0; } summary { padding: 6px 0; opacity: 0.8; }
 .job.done span:last-child { color: #7fd18b; } .job.error span:last-child { color: #ff8080; }
 
 /* T08 room editor: fills the screen, no page scroll (plan/3D take touch), side panel scrolls */
-#page-roomedit.on { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 8px; }
+#page-roomedit.on, #page-view.on { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 8px; }
 .room-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .room-root > .actions { margin: 0 0 4px; }
 .room-root > .status { min-height: 0; margin: 2px 0; }
@@ -70,3 +70,16 @@ details { margin: 12px 0; } summary { padding: 6px 0; opacity: 0.8; }
 .banner.low { background: #5a3b1e; } .banner.medium { background: #3a3d2a; } .banner.high { background: #22402c; }
 .btn.small { padding: 4px 10px; font-size: 14px; margin-left: 8px; }
 .sensor-out { font-size: 15px; } .sensor-out ul { margin: 4px 0; padding-left: 20px; line-height: 1.6; }
+/* T09 layout editor */
+.layout-edit { grid-template-columns: minmax(0, 1.8fr) minmax(260px, 1fr); }
+@media (orientation: portrait), (max-width: 760px) { .layout-edit { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr); } }
+.layout3d { min-height: 0; border-radius: 10px; overflow: hidden; }
+.layout3d canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.catalog { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.cat-item { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px; border: 0; border-radius: 8px; background: #2f3237; color: #eee; font-size: 15px; }
+.cat-item img { width: 56px; height: 56px; object-fit: contain; background: #000; border-radius: 6px; }
+.cat-item small { opacity: 0.7; }
+.warn-list { margin: 6px 0; padding-left: 18px; font-size: 15px; line-height: 1.5; }
+.warn-list .warn { color: #ffc83d; } .warn-list .bad { color: #ff8080; }
+.ok-line { color: #7fd18b; margin: 6px 0; }
+.tools { margin: 10px 0; } .tools .view-bar { padding: 4px 0; }

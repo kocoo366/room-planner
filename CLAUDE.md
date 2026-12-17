@@ -189,6 +189,8 @@ Cutlines:
 - 12/17 (T08) DONE (show/edit/save works on T20, user). UX fixes: editor fills screen (no page scroll), height box on top, wall menu at top right, 3D toggle; sensor check button in 3D tab. User: overall usability still poor -> collect + fix later (T13), not now.
   Next: T09 (layout editor M5) = MVP. Then candidate: guided auto-capture (section 11).
 
+- 12/17 (T09) code done, T20 check pending: tab 가구 배치 (was 3D 보기; T01 cube removed, ping/sensor under 도구) = web/src/editor/{geom.ts (footprints, inside-room, SAT overlap, gaps; aisle <0.9 m warning, gaps <5 cm = placed against, chairs excluded from aisle; 8 node checks), layout.ts (room + layout pickers, catalog of finished furniture, GLB via GLTFLoader with placeholder box, drag on floor plane with 5 cm snap, rotate 15/90, remove, warnings list + footprint colors, top view, save layouts.scene insert/update)}, api/layouts.ts.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

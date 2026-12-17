@@ -1,0 +1,52 @@
+// furniture (read) + layouts (read/insert/update) tables, CLAUDE.md section 3.
+import { supabase } from './client';
+
+export type Category = 'desk' | 'table' | 'chair' | 'storage' | 'sofa' | 'partition' | 'other';
+export interface FurnitureRow {
+  id: string;
+  name: string | null;
+  category: Category;
+  dims_m: { w: number; d: number; h: number };
+  glb_path: string | null;
+  thumb_path: string | null;
+  created_at: string;
+}
+export interface LayoutItem {
+  furniture_id: string;
+  position: [number, number, number];
+  rotation_y_deg: number;
+}
+export interface Scene {
+  version: 1;
+  room_id: string;
+  items: LayoutItem[];
+}
+export interface LayoutRow {
+  id: string;
+  room_id: string;
+  name: string | null;
+  scene: Scene;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listFurniture(): Promise<FurnitureRow[]> {
+  const { data, error } = await supabase().from('furniture').select('*').not('glb_path', 'is', null).order('created_at', { ascending: false });
+  if (error) throw new Error(`가구 목록 조회 실패: ${error.message}`);
+  return data as FurnitureRow[];
+}
+
+export async function listLayouts(roomId: string): Promise<LayoutRow[]> {
+  const { data, error } = await supabase().from('layouts').select('*').eq('room_id', roomId).order('updated_at', { ascending: false });
+  if (error) throw new Error(`배치 목록 조회 실패: ${error.message}`);
+  return data as LayoutRow[];
+}
+
+export async function saveLayout(id: string | null, roomId: string, name: string, scene: Scene): Promise<LayoutRow> {
+  const q = id
+    ? supabase().from('layouts').update({ name, scene }).eq('id', id)
+    : supabase().from('layouts').insert({ room_id: roomId, name, scene });
+  const { data, error } = await q.select().single();
+  if (error) throw new Error(`배치 저장 실패: ${error.message}`);
+  return data as LayoutRow;
+}
