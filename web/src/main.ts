@@ -5,6 +5,7 @@ import { mountRoomCapture } from './capture/room';
 import { mountFurnitureRegister } from './furniture/register';
 import { mountJobsPanel } from './shared/jobs-panel';
 import { mountRoomEditor } from './room/editor';
+import { mountSensorCheck } from './shared/sensor-check';
 
 const view = document.getElementById('view')!;
 const info = document.getElementById('info')!;
@@ -49,6 +50,7 @@ const panels = Array.from(document.querySelectorAll<HTMLElement>('.jobs-box')).m
 const refreshJobs = () => panels.forEach((p) => p.refresh());
 mountRoomCapture(document.getElementById('room')!, refreshJobs);
 mountFurnitureRegister(document.getElementById('furniture')!, refreshJobs);
+mountSensorCheck(document.getElementById('sensor')!);
 const roomEditor = mountRoomEditor(document.getElementById('roomedit')!);
 
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#tabs button'));

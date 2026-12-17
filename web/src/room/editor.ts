@@ -54,11 +54,22 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   svg.append(plan);
   const view3d = h('div', { class: 'room3d' });
   const panel = h('div', { class: 'room-panel' });
+  const heightBox = h('div', { class: 'height-box' });
+  const toggle3d = h('button', { type: 'button', class: 'btn ghost small' }, '3D 미리보기 닫기');
+  toggle3d.onclick = () => {
+    const off = view3d.classList.toggle('off');
+    toggle3d.textContent = off ? '3D 미리보기 열기' : '3D 미리보기 닫기';
+    if (!off) requestAnimationFrame(render);
+  };
+  // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
+  root.classList.add('room-root');
   root.append(
     h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, newBtn),
     status,
     banner,
-    h('div', { class: 'room-edit' }, h('div', { class: 'plan-box' }, svg), h('div', { class: 'side' }, view3d, panel)),
+    h('div', { class: 'room-edit' },
+      h('div', { class: 'plan-box' }, svg),
+      h('div', { class: 'side' }, heightBox, panel, h('div', { class: 'side-3d-bar' }, toggle3d), view3d)),
   );
 
   // ---------- 3D preview (render on demand: weak tablet GPU) ----------
@@ -219,12 +230,14 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   });
 
   // ---------- side panel ----------
+  let lastSel = '';
   function renderPanel() {
     panel.replaceChildren();
+    heightBox.replaceChildren();
     if (!room) return;
-    panel.append(h('div', { class: 'field' }, h('label', {}, '천장 높이 (m)'), numInput(room.ceiling_height, 0.01, (v) => edit((r) => (r.ceiling_height = v)), 1.8)));
+    heightBox.append(h('label', {}, '방 높이 (바닥→천장)'), numInput(room.ceiling_height, 0.01, (v) => edit((r) => (r.ceiling_height = v)), 1.8), ' m');
     if (!sel) {
-      panel.append(h('p', { class: 'hint' }, '벽(선)이나 꼭짓점(점)을 누르면 고칠 수 있어요. 꼭짓점은 끌어서 옮깁니다.'));
+      panel.append(h('p', { class: 'hint big' }, '← 왼쪽 평면에서 벽(선이나 길이 숫자)을 누르면 여기에 벽 길이·문·창문 메뉴가 나와요. 흰 점(꼭짓점)은 끌어서 옮깁니다.'));
       return;
     }
     if (sel.kind === 'vertex') {
@@ -278,6 +291,12 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     });
   }
 
+  function keepScroll(top: number) {
+    const key = JSON.stringify(sel);
+    panel.scrollTop = key === lastSel ? top : 0; // new selection -> show its menu from the top
+    lastSel = key;
+  }
+
   function renderBanner() {
     const c = room?.scale?.confidence;
     banner.replaceChildren();
@@ -290,13 +309,15 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     if (!c) return;
     banner.classList.add(c);
     banner.textContent = c === 'low'
-      ? '크기 신뢰도 낮음: 줄자로 벽 하나를 재서, 그 벽을 누르고 "방 전체 크기 맞추기"를 해 주세요.'
+      ? '크기 신뢰도 낮음 → 줄자로 벽 하나를 재고, 평면에서 그 벽을 누른 뒤 오른쪽에 나오는 [방 전체 크기 맞추기]를 누르세요.'
       : `크기 신뢰도 ${CONF_LABEL[c]}. 필요하면 벽을 눌러 고칠 수 있어요.`;
   }
 
   function renderAll(frame = false) {
     renderPlan();
+    const top = panel.scrollTop;
     renderPanel();
+    keepScroll(top);
     renderBanner();
     update3d(frame);
     saveBtn.disabled = !current || !dirty;
