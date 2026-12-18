@@ -104,8 +104,9 @@ def make_pano(images_up, images_down=None, pano=None, log=print, meta=None):
     return p, info
 
 
-def process(pano, camera_height_m, stitch_info=None):
-    cor_id, z0, z1, kind = horizon.infer(pano)
+def process(pano, camera_height_m, stitch_info=None, shape='rect'):
+    """shape 'rect' -> 4-corner cuboid fit; 'free' (L/U-shaped rooms) -> general layout (cuboid fallback)."""
+    cor_id, z0, z1, kind = horizon.infer(pano, force_cuboid=shape != 'free')
     room = build_room(cor_id, z0, z1, camera_height_m)
     if stitch_info and stitch_info.get('down_aligned') is False:  # up/down rows not joined -> scale unreliable
         room['scale']['confidence'] = 'low'
@@ -151,7 +152,7 @@ def handle(sb, job):
     else:
         raise ValueError(f'unknown capture: {capture}')
 
-    room, cor_id, hinfo = process(pano, cam_h, sinfo)
+    room, cor_id, hinfo = process(pano, cam_h, sinfo, params.get('room_shape', 'rect'))
     out = sb.storage.from_('outputs')
     pano_key = f'{jid}/pano.jpg'
     out.upload(pano_key, encode_jpg(pano), {'content-type': 'image/jpeg', 'upsert': 'true'})

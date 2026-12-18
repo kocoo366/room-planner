@@ -32,6 +32,7 @@ def main():
     ap.add_argument('--horizonnet', default='C:/dev/_ext/HorizonNet')
     ap.add_argument('--cam', type=float, default=None, help='camera height (default: tape.json)')
     ap.add_argument('--pano', action='store_true', help='use folder/pano.jpg instead of stitching')
+    ap.add_argument('--free', action='store_true', help='non-rectangular room (general layout)')
     a = ap.parse_args()
     tape = json.load(open(os.path.join(a.folder, 'tape.json'), encoding='utf-8'))
     cam = a.cam or tape['camera_height_m']
@@ -41,7 +42,7 @@ def main():
     else:
         load = lambda sub: [imread(p) for p in sorted(glob.glob(os.path.join(a.folder, sub, '*.jpg')))]
         pano, sinfo = room_layout.make_pano(load('up'), load('down'))
-    room, cor_id, hinfo = room_layout.process(pano, cam, sinfo)
+    room, cor_id, hinfo = room_layout.process(pano, cam, sinfo, 'free' if a.free else tape.get('shape', 'rect'))
     out = os.path.join(a.folder, 'out')
     os.makedirs(out, exist_ok=True)
     cv2.imencode('.jpg', room_layout.draw_layout(pano, cor_id))[1].tofile(os.path.join(out, 'layout.jpg'))

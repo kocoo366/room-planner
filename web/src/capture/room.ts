@@ -68,6 +68,9 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     }
   }
 
+  const shapeSelect = h('select', {},
+    h('option', { value: 'rect' }, '직사각형 (벽 4개)'),
+    h('option', { value: 'free' }, '그 외 (ㄱ자·ㄷ자 등)'));
   const heightInput = h('input', { type: 'number', step: '0.05', min: '0.8', max: '2.0', value: '1.5', inputmode: 'decimal' });
   const panoShots: Shrunk[] = [];
   const panoInfo = h('span', { class: 'count' });
@@ -98,7 +101,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     busy = true;
     try {
       const paths = await uploadInputs(items, (d, t) => (status.textContent = `업로드 중 ${d}/${t}`));
-      const params: Record<string, unknown> = { capture: mode, camera_height_m: camH };
+      const params: Record<string, unknown> = { capture: mode, camera_height_m: camH, room_shape: shapeSelect.value };
       if (mode === 'frames') {
         params.rows = { up: rows[0].shots.length, down: rows[1].shots.length };
         // guided capture: per-shot tilt (accelerometer) + rough yaw (preview tracking) for the stitcher
@@ -163,6 +166,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
         r.list,
       ),
     ),
+    h('label', { class: 'field' }, '방 모양 ', shapeSelect),
     h('label', { class: 'field' }, '태블릿 높이 (m, 바닥에서 렌즈까지) ', heightInput),
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => submit('frames') }, '업로드하고 방 만들기')),
     h(
