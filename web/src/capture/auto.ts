@@ -24,7 +24,8 @@ const HFOV_DEG = 44;
 const TRACK_W = 96; // preview tracking width (px)
 const MAX_SHIFT = 14; // px per tracking frame
 const STILL_PX = 0.35; // per-frame shift below this = still
-const FAST_PX = 6;
+const FAST_PX = 10; // ~50 deg/s: only warn when tracking is about to break (MAX_SHIFT 14)
+const CLOSE_MIN_DEG = 250; // after this, look for the first shot's view again (loop closure)
 
 function columnProfile(g: Float32Array, w: number, h: number): Float32Array {
   const p = new Float32Array(w);
@@ -109,6 +110,8 @@ export function openAutoCapture(onDone: (rows: { up: MetaShot[]; down: MetaShot[
   const tc = document.createElement('canvas');
   const tctx = tc.getContext('2d', { willReadFrequently: true })!;
   let prevProfile: Float32Array | null = null;
+  let firstProfile: Float32Array | null = null; // view of the row's first shot
+  let loopClosed = false;
   let rowYaw = 0; // deg turned since row start
   let lastShotYaw = 0;
   let lastShift = 99;
@@ -141,6 +144,11 @@ export function openAutoCapture(onDone: (rows: { up: MetaShot[]; down: MetaShot[
       }
     }
     prevProfile = prof;
+    // preview tracking under-counts (blank walls, slow drift): detect the full turn by seeing the first view again
+    if (firstProfile && rowYaw >= CLOSE_MIN_DEG && !loopClosed) {
+      const m = profileShift(firstProfile, prof);
+      if (m.score > 0.85 && Math.abs(m.s) < 6) loopClosed = true;
+    }
     // still = preview not moving; if the preview can't be tracked (blank wall), trust the accelerometer
     const still = lastShift < STILL_PX || (lastShift === 99 && haveG && jitter < 0.15);
     stillFrames = still ? stillFrames + 1 : 0;
@@ -184,8 +192,13 @@ export function openAutoCapture(onDone: (rows: { up: MetaShot[]; down: MetaShot[
         s = await shrinkPhoto(new File([blob], `auto_${Date.now()}.jpg`, { type: 'image/jpeg' }));
       }
       const row = shots[ROWS[rowIdx].key];
-      row.push({ ...s, meta: { pitch: t ? +t.pitch.toFixed(2) : null, roll: t ? +t.roll.toFixed(2) : null, yaw: +yaw.toFixed(1), source } });
-      lastShotYaw = yaw;
+      const first = !row.length;
+      if (first) {
+        rowYaw -= yaw; // yaw counts from the first shot (turning before it doesn't count)
+        firstProfile = prevProfile;
+      }
+      row.push({ ...s, meta: { pitch: t ? +t.pitch.toFixed(2) : null, roll: t ? +t.roll.toFixed(2) : null, yaw: first ? 0 : +yaw.toFixed(1), source } });
+      lastShotYaw = first ? 0 : yaw;
       strip.append(h('img', { src: s.thumb }));
       strip.scrollLeft = strip.scrollWidth;
     } catch (e) {
@@ -203,6 +216,8 @@ export function openAutoCapture(onDone: (rows: { up: MetaShot[]; down: MetaShot[
       rowYaw = 0;
       lastShotYaw = 0;
       prevProfile = null;
+      firstProfile = null;
+      loopClosed = false;
       strip.replaceChildren();
     } else finish(true);
   }
@@ -234,14 +249,14 @@ export function openAutoCapture(onDone: (rows: { up: MetaShot[]; down: MetaShot[
     else if (n === 0) {
       text = '좋아요. 잠깐 멈추세요 (첫 장)';
       ready = true;
-    } else if (rowYaw >= 360 + STEP_DEG / 2) {
+    } else if (rowYaw >= 360 + STEP_DEG / 2 || loopClosed) {
       text = rowIdx === 0 ? '한 바퀴 완료! 아래쪽 줄로 넘어갑니다' : '두 바퀴 완료!';
       nextRow();
       return;
     } else if (lost > 15) text = '화면 움직임을 못 읽고 있어요. 천천히 돌다가 [지금 찍기]를 눌러도 돼요';
     else if (lastShift > FAST_PX && lastShift < 99) text = '너무 빨라요. 천천히 도세요';
     else if (turned < 0) text = '반대 방향이에요. 오른쪽(시계 방향)으로 도세요';
-    else if (turned < STEP_DEG) text = `→ 오른쪽으로 천천히 도세요 (${Math.round(STEP_DEG - turned)}°)`;
+    else if (turned < STEP_DEG) text = rowYaw > 300 ? '거의 다 왔어요. 처음 자리까지 돌았으면 [이 줄 끝내기]' : `→ 오른쪽으로 도세요 (${Math.round(STEP_DEG - turned)}°)`;
     else {
       text = '멈추세요';
       ready = true;

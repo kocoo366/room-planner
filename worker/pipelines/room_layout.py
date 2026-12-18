@@ -28,15 +28,18 @@ from pipelines import horizon, scale, stitch
 PANO_W = 2048
 MAX_PANO_BYTES = 1024 * 1024
 MIN_PER_ROW = 6
+# Q2 eval period (until T12): keep room photos (~8 MB/room) so the pipeline can be re-run locally on them
+KEEP_INPUTS = True
 
 
 def setup(repo_dir=None, ckpt_path=None):
     horizon.setup(repo_dir, ckpt_path)
 
 
-def build_room(cor_id, z0, z1, camera_height_m):
+def build_room(cor_id, z0, z1, camera_height_m, align=0.0):
     """HorizonNet corners -> room dict (without texture path). Uses ceiling corners (HorizonNet derives
-    the layout shape from the ceiling boundary; floor only fixes z1)."""
+    the layout shape from the ceiling boundary; floor only fixes z1). align (rad): plan rotation that makes
+    the walls axis-aligned (from horizon.infer); the pano's centre direction follows (texture.pano_forward)."""
     floor_cam = -z1  # camera-to-floor in HorizonNet units
     ceil_units = (z0 - z1) / floor_cam
     corners = sorted(((u - 0.5) * 2 * math.pi, (0.5 - v) * math.pi) for u, v in cor_id[0::2])  # (lon, lat)
@@ -50,6 +53,8 @@ def build_room(cor_id, z0, z1, camera_height_m):
     for lon, lat in corners:
         d = z0 / math.tan(max(lat, 1e-3)) / floor_cam * m
         pts.append((d * math.sin(lon), -d * math.cos(lon)))
+    ca, sa = math.cos(align), math.sin(align)  # u += align rotates plan points CCW in (x, z) math axes
+    pts = [(x * ca - z * sa, x * sa + z * ca) for x, z in pts]
     # wall 0 = wall crossing lon 0 (first shot): start at the last corner with lon <= 0
     neg = [i for i, l in enumerate(lons) if l <= 0]
     i0 = neg[-1] if neg else len(pts) - 1
@@ -67,7 +72,7 @@ def build_room(cor_id, z0, z1, camera_height_m):
         "openings": [],  # HorizonNet finds no doors/windows -> added in the room editor (M3)
         "scale": sc,
         "texture": {"panorama_path": None, "camera_position": [round(-mx, 3), round(m, 3), round(-mz, 3)],
-                    "pano_forward": [0, -1]},
+                    "pano_forward": [round(sa, 4), round(-ca, 4)]},
         "user_corrected": False,
         "wall_lengths": walls,
         "layout_consistent": consistent,
@@ -106,13 +111,13 @@ def make_pano(images_up, images_down=None, pano=None, log=print, meta=None):
 
 def process(pano, camera_height_m, stitch_info=None, shape='rect'):
     """shape 'rect' -> 4-corner cuboid fit; 'free' (L/U-shaped rooms) -> general layout (cuboid fallback)."""
-    cor_id, z0, z1, kind = horizon.infer(pano, force_cuboid=shape != 'free')
-    room = build_room(cor_id, z0, z1, camera_height_m)
+    cor_id, z0, z1, kind, align = horizon.infer(pano, force_cuboid=shape != 'free')
+    room = build_room(cor_id, z0, z1, camera_height_m, align)
     if stitch_info and stitch_info.get('down_aligned') is False:  # up/down rows not joined -> scale unreliable
         room['scale']['confidence'] = 'low'
         room['capture_warning'] = 'rows_not_overlapping'
 
-    return room, cor_id, {"layout": kind, "z0": z0, "z1": round(z1, 3), "corners": len(cor_id) // 2}
+    return room, cor_id, {"layout": kind, "z0": z0, "z1": round(z1, 3), "corners": len(cor_id) // 2, "align_deg": round(math.degrees(align), 1)}
 
 
 def _key(path):
@@ -162,7 +167,8 @@ def handle(sb, job):
     out.upload(f'{jid}/room.json', json.dumps(room).encode(), {'content-type': 'application/json', 'upsert': 'true'})
     name = params.get('name') or f"방 {time.strftime('%m-%d %H:%M')}"
     row = sb.table('rooms').insert({'job_id': jid, 'name': name, 'room': room}).execute().data[0]
-    sb.storage.from_('inputs').remove(keys)  # free-tier storage: processed photos are deleted
+    if not KEEP_INPUTS:
+        sb.storage.from_('inputs').remove(keys)  # free-tier storage: processed photos are deleted
     print(f"  room {room['wall_lengths']} ceil {room['ceiling_height']} conf {room['scale']['confidence']}", flush=True)
     return {**room, 'room_id': row['id'], 'layout_path': f'outputs/{layout_key}',
             'debug': {'stitch': sinfo, 'horizon': hinfo, 'seconds': round(time.time() - t0, 1)}}

@@ -91,18 +91,44 @@ def _find_n_peaks(signal, r, min_v, n):
     return pk
 
 
-def infer(pano_bgr, force_cuboid=True):
-    """Returns (cor_id, z0, z1, kind). kind = 'cuboid' | 'general'."""
+def _run(rgb1024):
     import torch
-    from shapely.geometry import Polygon
-    pp = _post_proc
-    rgb = cv2.cvtColor(cv2.resize(pano_bgr, (1024, 512), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-    x = torch.from_numpy(rgb.transpose(2, 0, 1).astype(np.float32) / 255)[None]
-    H, W = 512, 1024
+    x = torch.from_numpy(rgb1024.transpose(2, 0, 1).astype(np.float32) / 255)[None]
     with torch.no_grad():
         y_bon, y_cor = _net(x.to(_device))
-    y_bon = y_bon.cpu().numpy()[0]
-    y_cor = torch.sigmoid(y_cor).cpu().numpy()[0, 0]
+    return y_bon.cpu().numpy()[0], torch.sigmoid(y_cor).cpu().numpy()[0, 0]
+
+
+def manhattan_angle(y_bon_ceil_rad):
+    """Dominant wall direction (rad, mod 90 deg) from the ceiling boundary (network output, rad per column).
+    Boundary -> points on the ceiling plane (x = c sin u, y = -c cos u as post_proc), angles of short segments,
+    circular mean of 4*angle weighted by segment length."""
+    W = len(y_bon_ceil_rad)
+    u = ((np.arange(W) + 0.5) / W - 0.5) * 2 * np.pi
+    v = np.clip(-y_bon_ceil_rad, 0.05, None)  # elevation of the ceiling boundary (> 0)
+    c = 1 / np.tan(v)
+    x, y = c * np.sin(u), -c * np.cos(u)
+    k = 6
+    dx, dy = np.roll(x, -k) - x, np.roll(y, -k) - y
+    a = np.arctan2(dy, dx)
+    w = np.hypot(dx, dy)
+    w = np.where(w < np.percentile(w, 90), w, 0)  # drop jumps across corners / occlusions
+    return float(np.arctan2((w * np.sin(4 * a)).sum(), (w * np.cos(4 * a)).sum()) / 4)
+
+
+def infer(pano_bgr, force_cuboid=True):
+    """Returns (cor_id, z0, z1, kind, align). kind = 'cuboid' | 'general'.
+    HorizonNet's post-processing assumes Manhattan-aligned panos (walls along x/y, cf. its preprocess.py);
+    our panos start at the first shot -> rotate (roll) the pano so walls align, infer, and return corners in
+    the ORIGINAL pano frame plus align = rotation (rad) that makes the plan axis-aligned (u += align)."""
+    from shapely.geometry import Polygon
+    pp = _post_proc
+    H, W = 512, 1024
+    rgb = cv2.cvtColor(cv2.resize(pano_bgr, (W, H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+    y_bon, _ = _run(rgb)
+    theta = manhattan_angle(y_bon[0])
+    shift = int(round(-theta / (2 * np.pi) * W))  # np.roll by +k moves content to u + k*2pi/W
+    y_bon, y_cor = _run(np.roll(rgb, shift, axis=1))
     y_bon = (y_bon / np.pi + 0.5) * H - 0.5
     y_bon[0] = np.clip(y_bon[0], 1, H / 2 - 1)
     y_bon[1] = np.clip(y_bon[1], H / 2 + 1, H - 2)
@@ -129,4 +155,5 @@ def infer(pano_bgr, force_cuboid=True):
         cor_id[j * 2 + 1] = cor[j, 0], cor[j, 2]
     cor_id[:, 0] /= W
     cor_id[:, 1] /= H
-    return cor_id, float(z0), float(z1), kind
+    cor_id[:, 0] = (cor_id[:, 0] - shift / W) % 1.0  # back to the original pano frame
+    return cor_id, float(z0), float(z1), kind, shift / W * 2 * np.pi

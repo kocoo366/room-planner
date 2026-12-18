@@ -160,7 +160,13 @@ def solve_row_guided(imgs, meta, focals, W, roll_sign=None, offsets=(-4, -2, 0, 
     yaw = np.array([m.get("yaw") or 0.0 for m in meta], float)
     n = len(imgs)
     # expected steps from preview tracking (rough); last step closes the loop
-    steps_deg = np.append(np.diff(yaw), 360 - (yaw[-1] - yaw[0])) if n > 1 else np.array([360.0])
+    # preview tracking under-counts (T20 test: one turn read as ~315 deg) -> rescale the shape of the steps
+    # so the n-1 tracked steps span (n-1)/n of a turn
+    if n > 1 and yaw[-1] - yaw[0] > 0:
+        d = np.diff(yaw) * (360 * (n - 1) / n) / (yaw[-1] - yaw[0])
+        steps_deg = np.append(d, 360 - d.sum())
+    else:
+        steps_deg = np.full(n, 360 / n)
     # preview tracking is rough (drift, blank walls): blend with the even split and search a narrower window
     nominal = 360 / n
     centers = (0.5 * steps_deg + 0.5 * nominal) / 360 * W if np.all(steps_deg > 0) else None
