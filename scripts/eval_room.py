@@ -41,7 +41,12 @@ def main():
         pano, sinfo = room_layout.make_pano(None, pano=imread(os.path.join(a.folder, 'pano.jpg')))
     else:
         load = lambda sub: [imread(p) for p in sorted(glob.glob(os.path.join(a.folder, sub, '*.jpg')))]
-        pano, sinfo = room_layout.make_pano(load('up'), load('down'))
+        meta = None
+        pj = os.path.join(a.folder, 'params.json')  # guided capture: per-shot pitch/roll/yaw (export_inputs)
+        if os.path.exists(pj):
+            prm = json.load(open(pj, encoding='utf-8'))
+            meta = prm.get('shots') if prm.get('guided') else None
+        pano, sinfo = room_layout.make_pano(load('up'), load('down'), meta=meta)
     room, cor_id, hinfo = room_layout.process(pano, cam, sinfo, 'free' if a.free else tape.get('shape', 'rect'))
     out = os.path.join(a.folder, 'out')
     os.makedirs(out, exist_ok=True)

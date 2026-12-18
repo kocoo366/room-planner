@@ -19,6 +19,7 @@ const ROWS = [
 ];
 const TILT_TOL = 7; // deg around the target
 const ROLL_TOL = 6;
+const MAX_GAP_DEG = 32; // 12/18 room1c: down-row gaps of 40-50 deg left no overlap (photos could not be matched)
 const STEP_DEG = 22; // ~half of the T20 horizontal view (~44 deg portrait) -> half overlap
 const HFOV_DEG = 44;
 const TRACK_W = 96; // preview tracking width (px)
@@ -244,6 +245,7 @@ export function openAutoCapture(onDone: (rows: { up: MetaShot[]; down: MetaShot[
     let text: string;
     let ready = false;
     if (!portrait) text = '태블릿을 세로로 들어 주세요';
+    else if (n > 0 && turned > MAX_GAP_DEG && !loopClosed && rowYaw < 360) text = '◀ 너무 많이 돌았어요. 왼쪽으로 조금 돌아오세요';
     else if (!tiltOk) text = err < 0 ? '▲ 조금 더 위로 기울이세요' : '▼ 조금 더 아래로 기울이세요';
     else if (!rollOk) text = '태블릿을 좌우 수평으로 맞추세요';
     else if (n === 0) {
