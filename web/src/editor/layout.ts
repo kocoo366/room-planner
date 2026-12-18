@@ -50,6 +50,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   let panoTex: THREE.Texture | null = null;
   let panoOn = true;
   const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 사진 끄기');
+  const insideBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 안에서 보기');
   const status = h('div', { class: 'status' });
   const view = h('div', { class: 'layout3d' });
   const selBox = h('div', { class: 'height-box' });
@@ -58,7 +59,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   const panel = h('div', { class: 'room-panel' }, warnBox, h('h3', {}, '가구 추가 (누르면 방 가운데에 놓여요)'), catalog, toolsSlot ?? '');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, roomPick, layoutPick, nameInput, saveBtn, topBtn, panoBtn),
+    h('div', { class: 'actions' }, roomPick, layoutPick, nameInput, saveBtn, topBtn, panoBtn, insideBtn),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -131,8 +132,33 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   controls.maxPolarAngle = Math.PI / 2 - 0.05; // stay above the floor
   controls.addEventListener('change', render);
 
+  // inside view: stand at the capture point and look around (the pano looks undistorted from there)
+  let inside = false;
+  function setInside(on: boolean) {
+    inside = on;
+    insideBtn.textContent = on ? '밖에서 보기' : '방 안에서 보기';
+    camera.fov = on ? 75 : 50;
+    camera.updateProjectionMatrix();
+    controls.maxPolarAngle = on ? Math.PI - 0.05 : Math.PI / 2 - 0.05;
+    controls.enableZoom = !on;
+    controls.enablePan = !on;
+  }
+  insideBtn.onclick = () => {
+    if (!room) return;
+    if (inside) return frameRoom();
+    const t = room.room.texture;
+    const c = t?.camera_position ?? [0, 1.5, 0];
+    const f = t?.pano_forward ?? [0, -1];
+    setInside(true);
+    camera.position.set(c[0], c[1], c[2]);
+    controls.target.set(c[0] + f[0] * 0.05, c[1], c[2] + f[1] * 0.05);
+    controls.update();
+    render();
+  };
+
   function frameRoom(top = false) {
     if (!room) return;
+    if (inside) setInside(false);
     const { cx, cz, size } = roomCenter(room.room);
     controls.target.set(cx, 0, cz);
     if (top) camera.position.set(cx, size * 1.9, cz + 0.01);
@@ -349,6 +375,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     }
     panoTex = null;
     panoBtn.style.display = 'none';
+    insideBtn.style.display = 'none';
     rebuildShell();
     frameRoom();
     const path = r.room.texture?.panorama_path;
@@ -356,6 +383,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
       if (room !== r) return;
       panoTex = t;
       panoBtn.style.display = '';
+      insideBtn.style.display = '';
       rebuildShell();
     }).catch(() => {});
     layouts = await listLayouts(r.id);

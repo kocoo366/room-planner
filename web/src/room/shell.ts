@@ -41,7 +41,8 @@ void main() {
   float lat = atan(d.y, length(d.xz));
   vec2 uv = vec2(fract(lon / (2.0 * PI) + 0.5), 0.5 + lat / PI);
   vec3 c = texture2D(pano, uv).rgb;
-  if (max(c.r, max(c.g, c.b)) < 0.03) c = fallback; // not covered by the photos (poles)
+  // not covered by the photos = black, but only near the poles: black things (TV screen, chair legs) stay
+  if (abs(lat) > 0.6 && max(c.r, max(c.g, c.b)) < 0.02) c = fallback;
   gl_FragColor = vec4(mix(c, vec3(0.3, 0.55, 1.0), tint), 1.0);
   #include <colorspace_fragment>
 }`;
