@@ -134,6 +134,24 @@ def _download(sb, key):
     return im
 
 
+def export_inputs(sb, job_id, dest='/content/drive/MyDrive/room-planner/captures'):
+    """Eval helper (Colab): zip a room job's kept photos + params to Drive -> download -> captures/<name>/
+    Layout matches scripts/eval_room.py (up/NN.jpg, down/NN.jpg, params.json)."""
+    import os, zipfile
+    job = sb.table('jobs').select('*').eq('id', job_id).single().execute().data
+    os.makedirs(dest, exist_ok=True)
+    path = os.path.join(dest, f'{job_id[:8]}.zip')
+    with zipfile.ZipFile(path, 'w') as z:
+        for p in job.get('input_paths') or []:
+            k = _key(p)
+            row = 'up' if '/up/' in k else 'down' if '/down/' in k else ''
+            z.writestr(f'{row}/{os.path.basename(k)}' if row else os.path.basename(k),
+                       sb.storage.from_('inputs').download(k))
+        z.writestr('params.json', json.dumps(job.get('params') or {}, ensure_ascii=False, indent=1))
+    print('saved', path, f'{os.path.getsize(path) / 2**20:.1f} MB')
+    return path
+
+
 def handle(sb, job):
     t0 = time.time()
     jid = job['id']
