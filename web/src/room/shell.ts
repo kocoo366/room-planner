@@ -17,7 +17,9 @@ export interface ShellOptions {
 const panoVert = `
 varying vec3 vWorld;
 varying vec3 vNormalW;
+varying vec2 vLocal;
 void main() {
+  vLocal = position.xy; // wall shapes: x along the wall, y = height (m)
   vec4 w = modelMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
   vNormalW = normalize(mat3(modelMatrix) * normal);
@@ -29,8 +31,10 @@ uniform vec3 camPos;
 uniform float yaw0;
 uniform vec3 fallback;
 uniform float tint;
+uniform vec2 wallSize; // (length, height) for walls; (0, 0) for floor / ceiling
 varying vec3 vWorld;
 varying vec3 vNormalW;
+varying vec2 vLocal;
 const float PI = 3.141592653589793;
 void main() {
   float sv = dot(vNormalW, cameraPosition - vWorld);
@@ -43,11 +47,18 @@ void main() {
   vec3 c = texture2D(pano, uv).rgb;
   // not covered by the photos = black, but only near the poles: black things (TV screen, chair legs) stay
   if (abs(lat) > 0.6 && max(c.r, max(c.g, c.b)) < 0.02) c = fallback;
+  if (wallSize.x > 0.0) {
+    // corners and the floor/ceiling seams: soft darkening toward the edge + a thin bright line on it
+    float e = min(min(vLocal.x, wallSize.x - vLocal.x), min(vLocal.y, wallSize.y - vLocal.y));
+    c *= mix(0.62, 1.0, smoothstep(0.0, 0.35, e));
+    float px = fwidth(e) * 1.5;
+    c = mix(c, vec3(1.0), (1.0 - smoothstep(px, 2.0 * px, e)) * 0.7);
+  }
   gl_FragColor = vec4(mix(c, vec3(0.3, 0.55, 1.0), tint), 1.0);
   #include <colorspace_fragment>
 }`;
 
-function panoMaterial(room: RoomJson, tex: THREE.Texture, fallback: number, tint = 0): THREE.ShaderMaterial {
+function panoMaterial(room: RoomJson, tex: THREE.Texture, fallback: number, tint = 0, wallSize: [number, number] = [0, 0]): THREE.ShaderMaterial {
   const cam = room.texture?.camera_position ?? [0, 1.5, 0];
   const f = room.texture?.pano_forward ?? [0, -1];
   return new THREE.ShaderMaterial({
@@ -57,6 +68,7 @@ function panoMaterial(room: RoomJson, tex: THREE.Texture, fallback: number, tint
       yaw0: { value: Math.atan2(f[0], -f[1]) },
       fallback: { value: new THREE.Color(fallback) },
       tint: { value: tint },
+      wallSize: { value: new THREE.Vector2(wallSize[0], wallSize[1]) },
     },
     vertexShader: panoVert,
     fragmentShader: panoFrag,
@@ -126,7 +138,7 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
     const wall = new THREE.Mesh(
       new THREE.ShapeGeometry(s),
       pano
-        ? panoMaterial(room, pano, 0xe8e6e1, sel ? 0.35 : 0)
+        ? panoMaterial(room, pano, 0xe8e6e1, sel ? 0.35 : 0, [L, H])
         : new THREE.MeshStandardMaterial({ color: sel ? 0x0a84ff : 0xe8e6e1, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }),
     );
     const wg = new THREE.Group();
