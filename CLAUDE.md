@@ -211,6 +211,8 @@ Cutlines:
 
 - 12/18 editor: squareUp button ("직각으로 정리"), wall resize keeps right angles, vertex X/Y inputs + prev/next. User: building the U room by hand (split + 8 coordinates) is too tedious = hand-drawing a floor plan, against the core value. Decision proposed: stop hand-building room2; Q2 uses its auto result as a documented limitation (single pano, rect-ish rooms only); MVP scope = single roughly rectangular rooms. Next: T11 (Q1, R9).
 
+- 12/18 (T11) prep: user OK on direction (stop U-room hand-build; revisit complex rooms after overall review - user says it is important, not optional). Q1 subset extracted locally (no full unzip): C:\dev\aihub-data\35_q1_subset/{C20,C21}/<obj>/{VP01..05.jpg,label.json} from TS+TL+VS (views split across train/val; some VPs only in undownloaded "Other"). 40 objects, 35 with VP01 (C20 21, C21 14) -> eval set; zip 35_q1_subset.zip ~15MB for Drive (R9). Next: scripts/eval_furniture.py (verify camera convention at VP01 first), run on Colab.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
