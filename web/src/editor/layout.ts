@@ -8,7 +8,7 @@ import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
 import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
-import { buildShell, disposeGroup, roomCenter } from '../room/shell';
+import { buildShell, disposeGroup, loadPano, roomCenter } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
 
@@ -47,6 +47,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   const nameInput = h('input', { type: 'text', placeholder: '배치 이름', style: 'width:120px' });
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
   const topBtn = h('button', { type: 'button', class: 'btn' }, '위에서 보기');
+  let panoTex: THREE.Texture | null = null;
+  let panoOn = true;
+  const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 사진 끄기');
   const status = h('div', { class: 'status' });
   const view = h('div', { class: 'layout3d' });
   const selBox = h('div', { class: 'height-box' });
@@ -55,7 +58,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   const panel = h('div', { class: 'room-panel' }, warnBox, h('h3', {}, '가구 추가 (누르면 방 가운데에 놓여요)'), catalog, toolsSlot ?? '');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, roomPick, layoutPick, nameInput, saveBtn, topBtn),
+    h('div', { class: 'actions' }, roomPick, layoutPick, nameInput, saveBtn, topBtn, panoBtn),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -316,6 +319,21 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     recheck();
   }
 
+  function rebuildShell() {
+    if (shell) {
+      scene.remove(shell);
+      disposeGroup(shell);
+    }
+    shell = room ? buildShell(room.room, { wallOpacity: 0.25, pano: panoOn ? panoTex : null }) : null;
+    if (shell) scene.add(shell);
+    render();
+  }
+  panoBtn.onclick = () => {
+    panoOn = !panoOn;
+    panoBtn.textContent = panoOn ? '방 사진 끄기' : '방 사진 입히기';
+    rebuildShell();
+  };
+
   async function loadRoom(r: RoomRow | null) {
     room = r;
     if (shell) {
@@ -329,9 +347,17 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
       render();
       return;
     }
-    shell = buildShell(r.room, { wallOpacity: 0.25 });
-    scene.add(shell);
+    panoTex = null;
+    panoBtn.style.display = 'none';
+    rebuildShell();
     frameRoom();
+    const path = r.room.texture?.panorama_path;
+    loadPano(path ? outputUrl(path) : null)?.then((t) => {
+      if (room !== r) return;
+      panoTex = t;
+      panoBtn.style.display = '';
+      rebuildShell();
+    }).catch(() => {});
     layouts = await listLayouts(r.id);
     layoutPick.replaceChildren(h('option', { value: '' }, '+ 새 배치'), ...layouts.map((l) => h('option', { value: l.id }, l.name ?? '배치')));
     layoutPick.value = layouts[0]?.id ?? '';

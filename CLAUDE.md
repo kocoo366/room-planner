@@ -219,6 +219,8 @@ Cutlines:
 
 - 12/18 room1c (guided recapture of room1, T20, CPU worker, job 5c039902; photos via room_layout.export_inputs -> captures/room1c): Colab = local: 3.43x3.25 (mean wall err 13.9%), ceiling 2.71 (ok), conf high. Pano looks clean, corners plausible. Down row: 10 shots, gaps 40-50 deg -> no overlap (down ncc 0) -> placed by sensors only. Up row picks grid edges (focal 2700, pitch offset -4). Experiments (one sample, not conclusive): fixed offset 0 -> 10.2-11.1% for f 2500-2900, f 3100 -> 29%; wider grid -> 18.8%. => vertical geometry (pitch offset / focal) weakly determined; results vary 5-14% between captures. Fix now: capture blocks turning more than 32 deg past the last shot ("go back"). Next: more captures before changing the stitcher (consider trusting sensor pitch, offset 0); eval_room reads params.json guided meta.
 
+- 12/18 S1 texture shell (code done, T20 check pending): shell.ts pano ShaderMaterial projects the equirect pano from texture.camera_position (lon = atan2(dx, -dz) - atan2(fwd.x, -fwd.z), v = 0.5 + lat/pi, uncovered poles -> flat colour) onto floor, walls and a new ceiling; surfaces seen from outside the room are discarded (dollhouse view). Room editor + layout editor load the pano (cached) with an on/off button. Check: projected corners of room1c land on the HorizonNet corner pixels exactly. Editing walls without moving the capture point keeps projecting from it (expected drift).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

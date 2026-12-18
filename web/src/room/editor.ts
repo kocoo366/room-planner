@@ -10,7 +10,8 @@ import {
   squareUp,
   setWallLength, signedArea, splitWall, wallEnds, wallLength, type RoomJson, type Vec2,
 } from './model';
-import { buildShell, disposeGroup, roomCenter } from './shell';
+import { buildShell, disposeGroup, loadPano, roomCenter } from './shell';
+import { outputUrl } from '../api/client';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const GRID = 0.05; // drag snap (m)
@@ -58,6 +59,15 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   const panel = h('div', { class: 'room-panel' });
   const heightBox = h('div', { class: 'height-box' });
   const toggle3d = h('button', { type: 'button', class: 'btn ghost small' }, '3D 미리보기 닫기');
+  // S1: room photo (pano) on walls/floor/ceiling
+  let panoTex: THREE.Texture | null = null;
+  let panoOn = true;
+  const panoBtn = h('button', { type: 'button', class: 'btn ghost small', style: 'display:none' }, '사진 끄기');
+  panoBtn.onclick = () => {
+    panoOn = !panoOn;
+    panoBtn.textContent = panoOn ? '사진 끄기' : '사진 입히기';
+    update3d();
+  };
   toggle3d.onclick = () => {
     const off = view3d.classList.toggle('off');
     toggle3d.textContent = off ? '3D 미리보기 열기' : '3D 미리보기 닫기';
@@ -71,7 +81,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     banner,
     h('div', { class: 'room-edit' },
       h('div', { class: 'plan-box' }, svg),
-      h('div', { class: 'side' }, heightBox, panel, h('div', { class: 'side-3d-bar' }, toggle3d), view3d)),
+      h('div', { class: 'side' }, heightBox, panel, h('div', { class: 'side-3d-bar' }, panoBtn, toggle3d), view3d)),
   );
 
   // ---------- 3D preview (render on demand: weak tablet GPU) ----------
@@ -88,7 +98,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       scene.remove(shell);
       disposeGroup(shell);
     }
-    shell = buildShell(room, { selectedWall: sel?.kind === 'wall' ? sel.i : null });
+    shell = buildShell(room, { selectedWall: sel?.kind === 'wall' ? sel.i : null, pano: panoOn ? panoTex : null });
     scene.add(shell);
     if (frame) {
       const { cx, cz, size } = roomCenter(room);
@@ -351,6 +361,16 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     dirty = false;
     undo.length = 0;
     nameInput.value = row?.name ?? '';
+    panoTex = null;
+    panoBtn.style.display = 'none';
+    const path = room?.texture?.panorama_path;
+    const pp = loadPano(path ? outputUrl(path) : null);
+    pp?.then((t) => {
+      if (current !== row) return;
+      panoTex = t;
+      panoBtn.style.display = '';
+      update3d();
+    }).catch(() => (status.textContent = '방 사진(파노라마)을 불러오지 못했어요.'));
     fitView();
     renderAll(true);
     status.textContent = row ? '' : '아직 방이 없습니다. [방 촬영]에서 찍거나 "새 방 직접 그리기"를 누르세요.';
