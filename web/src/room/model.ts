@@ -113,6 +113,49 @@ export function setWallLength(r: RoomJson, i: number, len: number): RoomJson {
   return normalize(r);
 }
 
+/**
+ * Make every wall exactly horizontal or vertical (whichever it is closer to).
+ * Consecutive walls of the same kind form a run; all vertices of a run get the run's mean z (horizontal)
+ * or mean x (vertical). Each vertex lies on at most one run of each kind, so the two never conflict.
+ */
+export function squareUp(r: RoomJson): RoomJson {
+  const N = n(r);
+  const P = r.floor_polygon;
+  const horiz = Array.from({ length: N }, (_, i) => {
+    const [a, b] = wallEnds(r, i);
+    return Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]);
+  });
+  if (horiz.every((v) => v) || horiz.every((v) => !v)) return r;
+  let s = 0;
+  while (horiz[s] === horiz[(s + N - 1) % N]) s++; // start at the beginning of a run
+  const out: Vec2[] = P.map((p) => [p[0], p[1]]);
+  for (let k = 0; k < N; ) {
+    const i0 = (s + k) % N;
+    const kind = horiz[i0];
+    const verts = [i0];
+    while (k < N && horiz[(s + k) % N] === kind) {
+      verts.push((s + k + 1) % N);
+      k++;
+    }
+    const axis = kind ? 1 : 0;
+    const mean = verts.reduce((acc, v) => acc + P[v][axis], 0) / verts.length;
+    for (const v of verts) out[v][axis] = round(mean);
+  }
+  r.floor_polygon = out;
+  clampOpenings(r);
+  return normalize(r);
+}
+
+/** True if every wall is within tol degrees of horizontal or vertical (then squareUp is safe). */
+export function nearlySquare(r: RoomJson, tolDeg = 10): boolean {
+  for (let i = 0; i < n(r); i++) {
+    const [a, b] = wallEnds(r, i);
+    const ang = (Math.atan2(Math.abs(b[1] - a[1]), Math.abs(b[0] - a[0])) * 180) / Math.PI;
+    if (Math.min(ang, 90 - ang) > tolDeg) return false;
+  }
+  return true;
+}
+
 export function moveVertex(r: RoomJson, k: number, p: Vec2): RoomJson {
   r.floor_polygon[k] = p;
   clampOpenings(r);

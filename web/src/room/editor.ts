@@ -6,7 +6,8 @@ import { h } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
 import { createRoom, listRooms, saveRoom, type RoomRow } from '../api/rooms';
 import {
-  addOpening, clone, defaultRoom, finalize, isSimple, moveVertex, normalize, removeVertex, round, scaleRoom,
+  addOpening, clone, defaultRoom, finalize, isSimple, moveVertex, nearlySquare, normalize, removeVertex, round, scaleRoom,
+  squareUp,
   setWallLength, signedArea, splitWall, wallEnds, wallLength, type RoomJson, type Vec2,
 } from './model';
 import { buildShell, disposeGroup, roomCenter } from './shell';
@@ -46,6 +47,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   const nameInput = h('input', { type: 'text', placeholder: '방 이름', style: 'width:140px' });
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
   const undoBtn = h('button', { type: 'button', class: 'btn' }, '되돌리기');
+  const squareBtn = h('button', { type: 'button', class: 'btn' }, '직각으로 정리');
   const newBtn = h('button', { type: 'button', class: 'btn ghost' }, '새 방 직접 그리기');
   const status = h('div', { class: 'status' });
   const banner = h('div', { class: 'banner' });
@@ -64,7 +66,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, newBtn),
+    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, squareBtn, newBtn),
     status,
     banner,
     h('div', { class: 'room-edit' },
@@ -107,6 +109,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     fitView();
     renderAll(opts.frame);
   }
+  squareBtn.onclick = () => edit((r) => squareUp(r));
   undoBtn.onclick = () => {
     const prev = undo.pop();
     if (!prev) return;
@@ -266,7 +269,10 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
             r.scale = { ...(r.scale ?? {}), user_wall: { wall_index: i, length_m: target, factor: round(f) } };
           }, { frame: true }),
         }, '방 전체 크기 맞추기'),
-        h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => setWallLength(r, i, target)) }, '이 벽만 바꾸기'),
+        h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => {
+          if (nearlySquare(r)) squareUp(r); // keep right angles exact while resizing
+          setWallLength(r, i, target);
+        }) }, '이 벽만 바꾸기'),
       ),
       h('p', { class: 'hint' }, '처음엔 줄자로 잰 벽 하나로 "방 전체 크기 맞추기"를 하고, 모양이 틀린 곳만 "이 벽만 바꾸기"나 꼭짓점 끌기로 고치세요.'),
       h('div', { class: 'actions' },
