@@ -7,9 +7,9 @@ export function createViewer(container: HTMLElement) {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1e1f22);
+  scene.background = new THREE.Color(0x111113);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
-  scene.add(new THREE.GridHelper(10, 10, 0x666666, 0x333333));
+  scene.add(new THREE.GridHelper(10, 10, 0x48484a, 0x2c2c2e));
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
   camera.position.set(2.5, 2, 3);

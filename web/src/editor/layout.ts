@@ -13,7 +13,7 @@ import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
 
 const GRID = 0.05;
-const COLORS = { normal: 0x9aa0a6, selected: 0x4f8cff, aisle: 0xffc83d, bad: 0xff5050 };
+const COLORS = { normal: 0x8e8e93, selected: 0x0a84ff, aisle: 0xffd60a, bad: 0xff453a };
 
 interface Placed {
   key: string;

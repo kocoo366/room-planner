@@ -223,6 +223,8 @@ Cutlines:
 
 - 12/18 S1 T20/laptop check (room1c, room2): projection geometrically right (walls, AC, kitchen, door in place) but outside (dollhouse) view smears off-wall objects (table, chairs, sofa) onto floor/walls = inherent to a single pano on a box. Bug fixed: dark objects (TV screen, chair legs) were replaced by the pole fallback colour -> fallback only near the poles. Added layout editor "방 안에서 보기" (camera at the capture point, look around, fov 75) where the pano looks undistorted.
 
+- 12/18 UI restyle (user request, outside plan; CSS-only, low risk before freeze): dark Apple-like look via apple-design skill principles. style.css rewritten with tokens (iOS dark surfaces #000/#1c1c1e/#2c2c2e, systemBlue #0a84ff, green/orange/red/yellow), system font + negative tracking on large text, segmented tab control, 44 px buttons with press feedback (scale 0.97), filled inputs with focus ring, grouped cards, no backdrop blur (weak GPU), reduced-motion/contrast media queries; 3D viewer/plan colours aligned. Gotcha: SVG plan is in metres -> inherited px letter-spacing/stroke widths explode -> reset on .plan. Checked with headless Chrome screenshots of all 4 tabs.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

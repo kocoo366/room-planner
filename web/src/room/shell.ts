@@ -127,7 +127,7 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
       new THREE.ShapeGeometry(s),
       pano
         ? panoMaterial(room, pano, 0xe8e6e1, sel ? 0.35 : 0)
-        : new THREE.MeshStandardMaterial({ color: sel ? 0x4f8cff : 0xe8e6e1, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }),
+        : new THREE.MeshStandardMaterial({ color: sel ? 0x0a84ff : 0xe8e6e1, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }),
     );
     const wg = new THREE.Group();
     wg.position.set(a[0], 0, a[1]);
