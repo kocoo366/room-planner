@@ -245,10 +245,22 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     }
     if (sel.kind === 'vertex') {
       const k = sel.i;
+      const N = room.floor_polygon.length;
+      const [px, pz] = room.floor_polygon[k];
+      const go = (j: number) => {
+        sel = { kind: 'vertex', i: (j + N) % N };
+        renderAll();
+      };
       panel.append(
-        h('h3', {}, `꼭짓점 ${k + 1}`),
+        h('h3', {}, `꼭짓점 ${k + 1} / ${N}`),
+        h('div', { class: 'field' },
+          h('label', {}, '가로 X (m)'), numInput(px, 0.05, (v) => edit((r) => moveVertex(r, k, [v, r.floor_polygon[k][1]])), -100), ' ',
+          h('label', {}, '세로 Y (m)'), numInput(pz, 0.05, (v) => edit((r) => moveVertex(r, k, [r.floor_polygon[k][0], v])), -100)),
+        h('p', { class: 'hint' }, '평면 왼쪽 위 모서리가 (0, 0)이에요. X는 오른쪽, Y는 아래쪽으로 커집니다.'),
         h('div', { class: 'actions' },
-          h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => removeVertex(r, k)), disabled: room.floor_polygon.length <= 3 }, '꼭짓점 삭제')),
+          h('button', { type: 'button', class: 'btn', onclick: () => go(k - 1) }, '◀ 이전 꼭짓점'),
+          h('button', { type: 'button', class: 'btn', onclick: () => go(k + 1) }, '다음 꼭짓점 ▶'),
+          h('button', { type: 'button', class: 'btn', onclick: () => edit((r) => removeVertex(r, k)), disabled: N <= 3 }, '꼭짓점 삭제')),
       );
       return;
     }
