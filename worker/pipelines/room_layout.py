@@ -149,6 +149,12 @@ def export_inputs(sb, job_id, dest='/content/drive/MyDrive/room-planner/captures
                        sb.storage.from_('inputs').download(k))
         z.writestr('params.json', json.dumps(job.get('params') or {}, ensure_ascii=False, indent=1))
     print('saved', path, f'{os.path.getsize(path) / 2**20:.1f} MB')
+    if not os.path.ismount('/content/drive'):  # Drive not mounted (e.g. FURNITURE = False) -> browser download
+        try:
+            from google.colab import files
+            files.download(path)
+        except Exception as e:
+            print('download failed:', e)
     return path
 
 
