@@ -207,6 +207,8 @@ Cutlines:
 
 - 12/18 guided test 1 re-run with real tablet height 1.5 m (user; same pano, local): walls 4.35/3.38/4.35/3.38 vs 4.2/3.6 -> mean 4.8%, max 6.1% (Q2 target <=10% met for room1b); ceiling 2.94 (+9%); confidence high. Cue check: camera-only 4.9% vs fused 4.8% (at a wrong 1.35 m: 10.3% vs 9.0%) -> the 048 ceiling cue helps a little when the height is off. Capture guide/app should state the real holding height (~1.5 m at chest) -> default 1.5 is right. Next: U-shaped room (shape free) + room1b recapture to confirm on Colab.
 
+- 12/18 room2 (large U lounge, guided job cc60cbb0, shape uploaded as rect by mistake -> re-run local as free): truth main 9.6x18.4 + two 2 m wide arms to 17.4 total, ceiling 2.7, camera near centre. Auto free: 6 corners but ~rect 7.5-7.7 x 17.3 (long -6%, short -20..22%, window side wall distance 4.25 vs 5.7 = bulkhead/exposed ceiling read as wall line), arms not modeled (hidden from centre), ceiling 2.91 (+8%). Rect upload was 7.7x4.2 (corners bunched, low). Next: build U in room editor from auto result (M3 fallback), Q2 = auto vs tape + after edit.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
