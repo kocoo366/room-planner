@@ -8,7 +8,7 @@ import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
 import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
-import { buildShell, disposeGroup, loadPano, roomCenter } from '../room/shell';
+import { buildShell, disposeGroup, loadPanoViews, panoRefs, roomCenter, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
 
@@ -47,7 +47,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   const nameInput = h('input', { type: 'text', placeholder: '배치 이름', style: 'width:120px' });
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
   const topBtn = h('button', { type: 'button', class: 'btn' }, '위에서 보기');
-  let panoTex: THREE.Texture | null = null;
+  let panoViews: PanoView[] | null = null;
   let panoOn = true;
   const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 사진 끄기');
   const insideBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 안에서 보기');
@@ -143,13 +143,20 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     controls.enableZoom = !on;
     controls.enablePan = !on;
   }
+  // with several spots (merged room) the button walks through them: outside -> spot 1 -> ... -> spot N -> outside
+  let spotIdx = -1;
   insideBtn.onclick = () => {
     if (!room) return;
-    if (inside) return frameRoom();
-    const t = room.room.texture;
-    const c = t?.camera_position ?? [0, 1.5, 0];
-    const f = t?.pano_forward ?? [0, -1];
+    const spots = panoRefs(room.room);
+    const views = spots.length ? spots : [{ cam: room.room.texture?.camera_position ?? [0, 1.5, 0], fwd: room.room.texture?.pano_forward ?? [0, -1] }];
+    spotIdx = inside ? spotIdx + 1 : 0;
+    if (spotIdx >= views.length) {
+      spotIdx = -1;
+      return frameRoom();
+    }
+    const { cam: c, fwd: f } = views[spotIdx];
     setInside(true);
+    insideBtn.textContent = spotIdx < views.length - 1 ? `다음 지점 (${spotIdx + 1}/${views.length})` : views.length > 1 ? `밖에서 보기 (${spotIdx + 1}/${views.length})` : '밖에서 보기';
     camera.position.set(c[0], c[1], c[2]);
     controls.target.set(c[0] + f[0] * 0.05, c[1], c[2] + f[1] * 0.05);
     controls.update();
@@ -350,7 +357,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
       scene.remove(shell);
       disposeGroup(shell);
     }
-    shell = room ? buildShell(room.room, { wallOpacity: 0.25, pano: panoOn ? panoTex : null }) : null;
+    shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: panoOn ? panoViews : null }) : null;
     if (shell) scene.add(shell);
     render();
   }
@@ -373,15 +380,14 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
       render();
       return;
     }
-    panoTex = null;
+    panoViews = null;
     panoBtn.style.display = 'none';
     insideBtn.style.display = 'none';
     rebuildShell();
     frameRoom();
-    const path = r.room.texture?.panorama_path;
-    loadPano(path ? outputUrl(path) : null)?.then((t) => {
+    loadPanoViews(r.room, outputUrl)?.then((v) => {
       if (room !== r) return;
-      panoTex = t;
+      panoViews = v;
       panoBtn.style.display = '';
       insideBtn.style.display = '';
       rebuildShell();

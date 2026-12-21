@@ -193,6 +193,8 @@ def handle(sb, job):
     layout_key = f'{jid}/layout.jpg'
     out.upload(layout_key, encode_jpg(draw_layout(pano, cor_id), 300 * 1024), {'content-type': 'image/jpeg', 'upsert': 'true'})
     room['texture']['panorama_path'] = f'outputs/{pano_key}'
+    if params.get('group'):  # import_360: which room / spot this photo belongs to (stage 3 merge)
+        room['capture_group'] = params['group']
     out.upload(f'{jid}/room.json', json.dumps(room).encode(), {'content-type': 'application/json', 'upsert': 'true'})
     name = params.get('name') or f"방 {time.strftime('%m-%d %H:%M')}"
     row = sb.table('rooms').insert({'job_id': jid, 'name': name, 'room': room}).execute().data[0]

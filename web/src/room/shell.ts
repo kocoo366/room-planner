@@ -1,19 +1,28 @@
 // room.json -> Three.js shell (floor + walls with door/window holes). Reused by the layout editor (T09).
 import * as THREE from 'three';
-import { wallEnds, wallLength, type RoomJson } from './model';
+import { signedArea, wallEnds, wallLength, type RoomJson } from './model';
+
+export interface PanoView {
+  tex: THREE.Texture;
+  cam: [number, number, number];
+  fwd: [number, number];
+}
 
 export interface ShellOptions {
   wallOpacity?: number;
   selectedWall?: number | null;
   /** S1: equirect pano (room.texture.panorama_path) projected from the capture point onto floor/walls/ceiling */
   pano?: THREE.Texture | null;
+  /** Stage 3: several spots (texture.panoramas[]); each surface point takes the nearest camera that faces it */
+  panos?: PanoView[] | null;
 }
 
 // ---------- S1 texture shell ----------
 // Pano u -> lon = (u - 0.5) * 2pi; room direction of lon L = (sin(L + a), -cos(L + a)) with
 // pano_forward = (sin a, -cos a) (worker room_layout.build_room). Lat from the horizon, v_tex = 0.5 + lat / pi.
-// Surfaces seen from outside the room (viewer and capture point on opposite sides) are dropped,
+// Surfaces seen from outside the room (viewer on the far side of the interior normal) are dropped,
 // so the orbit view looks into the room like a dollhouse.
+const MAX_PANOS = 4;
 const panoVert = `
 varying vec3 vWorld;
 varying vec3 vNormalW;
@@ -26,9 +35,14 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const panoFrag = `
-uniform sampler2D pano;
-uniform vec3 camPos;
-uniform float yaw0;
+uniform sampler2D pano0;
+uniform sampler2D pano1;
+uniform sampler2D pano2;
+uniform sampler2D pano3;
+uniform vec3 cams[${MAX_PANOS}];
+uniform float yaws[${MAX_PANOS}];
+uniform int count;
+uniform float inward; // +1 / -1: sign that turns the geometry normal into the interior normal
 uniform vec3 fallback;
 uniform float tint;
 uniform vec2 wallSize; // (length, height) for walls; (0, 0) for floor / ceiling
@@ -36,15 +50,31 @@ varying vec3 vWorld;
 varying vec3 vNormalW;
 varying vec2 vLocal;
 const float PI = 3.141592653589793;
+vec2 panoUv(vec3 cam, float yaw, out float lat) {
+  vec3 d = vWorld - cam;
+  float lon = atan(d.x, -d.z) - yaw;
+  lat = atan(d.y, length(d.xz));
+  return vec2(fract(lon / (2.0 * PI) + 0.5), 0.5 + lat / PI);
+}
 void main() {
-  float sv = dot(vNormalW, cameraPosition - vWorld);
-  float sc = dot(vNormalW, camPos - vWorld);
-  if (sv * sc < 0.0) discard;
-  vec3 d = vWorld - camPos;
-  float lon = atan(d.x, -d.z) - yaw0;
-  float lat = atan(d.y, length(d.xz));
-  vec2 uv = vec2(fract(lon / (2.0 * PI) + 0.5), 0.5 + lat / PI);
-  vec3 c = texture2D(pano, uv).rgb;
+  vec3 n = vNormalW * inward;
+  if (dot(n, cameraPosition - vWorld) < 0.0) discard;
+  // nearest camera on the interior side of this surface (falls back to the nearest one)
+  int best = 0;
+  float bd = 1e9;
+  for (int i = 0; i < ${MAX_PANOS}; i++) {
+    if (i >= count) break;
+    float dist = distance(cams[i], vWorld);
+    if (dot(n, cams[i] - vWorld) <= 0.0) dist += 1000.0;
+    if (dist < bd) { bd = dist; best = i; }
+  }
+  float lat;
+  vec2 uv = panoUv(cams[best], yaws[best], lat);
+  vec3 c;
+  if (best == 0) c = texture2D(pano0, uv).rgb;
+  else if (best == 1) c = texture2D(pano1, uv).rgb;
+  else if (best == 2) c = texture2D(pano2, uv).rgb;
+  else c = texture2D(pano3, uv).rgb;
   // not covered by the photos = black, but only near the poles: black things (TV screen, chair legs) stay
   if (abs(lat) > 0.6 && max(c.r, max(c.g, c.b)) < 0.02) c = fallback;
   if (wallSize.x > 0.0) {
@@ -58,14 +88,21 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-function panoMaterial(room: RoomJson, tex: THREE.Texture, fallback: number, tint = 0, wallSize: [number, number] = [0, 0]): THREE.ShaderMaterial {
-  const cam = room.texture?.camera_position ?? [0, 1.5, 0];
-  const f = room.texture?.pano_forward ?? [0, -1];
+function panoMaterial(views: PanoView[], inward: number, fallback: number, tint = 0, wallSize: [number, number] = [0, 0]): THREE.ShaderMaterial {
+  const v = views.slice(0, MAX_PANOS);
+  const tex = (i: number) => (v[i] ?? v[0]).tex;
+  const cams = Array.from({ length: MAX_PANOS }, (_, i) => new THREE.Vector3(...((v[i] ?? v[0]).cam as [number, number, number])));
+  const yaws = Array.from({ length: MAX_PANOS }, (_, i) => Math.atan2((v[i] ?? v[0]).fwd[0], -(v[i] ?? v[0]).fwd[1]));
   return new THREE.ShaderMaterial({
     uniforms: {
-      pano: { value: tex },
-      camPos: { value: new THREE.Vector3(cam[0], cam[1], cam[2]) },
-      yaw0: { value: Math.atan2(f[0], -f[1]) },
+      pano0: { value: tex(0) },
+      pano1: { value: tex(1) },
+      pano2: { value: tex(2) },
+      pano3: { value: tex(3) },
+      cams: { value: cams },
+      yaws: { value: yaws },
+      count: { value: v.length },
+      inward: { value: inward },
       fallback: { value: new THREE.Color(fallback) },
       tint: { value: tint },
       wallSize: { value: new THREE.Vector2(wallSize[0], wallSize[1]) },
@@ -74,6 +111,14 @@ function panoMaterial(room: RoomJson, tex: THREE.Texture, fallback: number, tint
     fragmentShader: panoFrag,
     side: THREE.DoubleSide,
   });
+}
+
+/** Pano entries of a room: texture.panoramas[] (merged spots) or the single texture.panorama_path. */
+export function panoRefs(room: RoomJson): { path: string; cam: [number, number, number]; fwd: [number, number] }[] {
+  const t = room.texture as (RoomJson['texture'] & { panoramas?: { path: string; camera_position: [number, number, number]; pano_forward?: [number, number] }[] }) | undefined;
+  if (!t) return [];
+  if (t.panoramas?.length) return t.panoramas.filter((p) => p.path).map((p) => ({ path: p.path, cam: p.camera_position, fwd: p.pano_forward ?? [0, -1] }));
+  return t.panorama_path ? [{ path: t.panorama_path, cam: t.camera_position, fwd: t.pano_forward ?? [0, -1] }] : [];
 }
 
 const panoCache = new Map<string, Promise<THREE.Texture>>();
@@ -95,6 +140,13 @@ export function loadPano(url: string | null): Promise<THREE.Texture> | null {
   return p;
 }
 
+/** Load every pano of a room (url mapper from the caller, e.g. api outputUrl); null if it has none. */
+export function loadPanoViews(room: RoomJson, url: (path: string) => string): Promise<PanoView[]> | null {
+  const refs = panoRefs(room);
+  if (!refs.length) return null;
+  return Promise.all(refs.map((r) => loadPano(url(r.path))!.then((tex) => ({ tex, cam: r.cam, fwd: r.fwd }))));
+}
+
 const OPENING_COLOR = { door: 0xffb84f, window: 0x6fd3ff };
 
 export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group {
@@ -104,16 +156,23 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
 
   // floor: Shape in (x, -z), rotated onto y = 0
   const shape = new THREE.Shape(room.floor_polygon.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const pano = opts.pano ?? null;
+  let views: PanoView[] = opts.panos?.length ? opts.panos : [];
+  if (!views.length && opts.pano) {
+    const t = room.texture;
+    views = [{ tex: opts.pano, cam: t?.camera_position ?? [0, 1.5, 0], fwd: t?.pano_forward ?? [0, -1] }];
+  }
+  const pano = views.length > 0;
+  // wall geometry normal = left of the wall direction; interior is on the left for positive area
+  const wallIn = signedArea(room.floor_polygon) > 0 ? 1 : -1;
   const floor = new THREE.Mesh(
     new THREE.ShapeGeometry(shape),
-    pano ? panoMaterial(room, pano, 0xb9b1a3) : new THREE.MeshStandardMaterial({ color: 0xb9b1a3, side: THREE.DoubleSide }),
+    pano ? panoMaterial(views, 1, 0xb9b1a3) : new THREE.MeshStandardMaterial({ color: 0xb9b1a3, side: THREE.DoubleSide }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.name = 'floor';
   g.add(floor);
   if (pano) {
-    const ceil = new THREE.Mesh(new THREE.ShapeGeometry(shape), panoMaterial(room, pano, 0xf2f2f0));
+    const ceil = new THREE.Mesh(new THREE.ShapeGeometry(shape), panoMaterial(views, -1, 0xf2f2f0));
     ceil.rotation.x = -Math.PI / 2;
     ceil.position.y = H;
     ceil.name = 'ceiling';
@@ -138,7 +197,7 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
     const wall = new THREE.Mesh(
       new THREE.ShapeGeometry(s),
       pano
-        ? panoMaterial(room, pano, 0xe8e6e1, sel ? 0.35 : 0, [L, H])
+        ? panoMaterial(views, wallIn, 0xe8e6e1, sel ? 0.35 : 0, [L, H])
         : new THREE.MeshStandardMaterial({ color: sel ? 0x0a84ff : 0xe8e6e1, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }),
     );
     const wg = new THREE.Group();

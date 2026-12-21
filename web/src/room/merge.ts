@@ -1,0 +1,291 @@
+// Upgrade stage 3: merge several 360 spots (one room.json each, metric thanks to the tripod height) into one room.
+// Each spot layout is axis-aligned (Manhattan alignment in the worker), so the relative pose is a 90-degree
+// rotation k plus a 2D shift. Rotation guess: camera headings (pano_forward); shift: vote over coinciding walls,
+// refined by least squares. Result: union polygon (5 cm grid) with nearby walls averaged, plus every spot's
+// pano + camera in texture.panoramas[] (contract addition, section 9 12/21). Pure functions, no DOM.
+import { round, signedArea, type RoomJson, type Vec2 } from './model';
+
+export interface Spot {
+  id: string;
+  name: string;
+  room: RoomJson;
+  k: number; // quarter turns applied (CCW in the plan's angle convention)
+  dx: number;
+  dz: number;
+}
+
+export interface PanoRef {
+  path: string;
+  camera_position: [number, number, number];
+  pano_forward: Vec2;
+}
+
+/** Plan angle of a direction (x, z): atan2(x, -z), the worker's lon convention. */
+const angleOf = (v: Vec2) => (Math.atan2(v[0], -v[1]) * 180) / Math.PI;
+
+/** +90 deg in that convention: (x, z) -> (-z, x). */
+export function rot(p: Vec2, k: number): Vec2 {
+  let [x, z] = p;
+  for (let i = 0; i < ((k % 4) + 4) % 4; i++) [x, z] = [-z, x];
+  return [x, z];
+}
+
+export function placed(s: Spot): { poly: Vec2[]; cam: [number, number, number]; fwd: Vec2 } {
+  const t = (p: Vec2): Vec2 => {
+    const [x, z] = rot(p, s.k);
+    return [x + s.dx, z + s.dz];
+  };
+  const c = s.room.texture?.camera_position ?? [0, 1.5, 0];
+  const [cx, cz] = t([c[0], c[2]]);
+  return { poly: s.room.floor_polygon.map(t), cam: [cx, c[1], cz], fwd: rot(s.room.texture?.pano_forward ?? [0, -1], s.k) };
+}
+
+/** Quarter turns that bring spot b's camera heading closest to spot a's (camera kept facing the same way). */
+export function guessTurns(a: RoomJson, b: RoomJson): number {
+  const fa = angleOf(a.texture?.pano_forward ?? [0, -1]);
+  const fb = angleOf(b.texture?.pano_forward ?? [0, -1]);
+  return ((Math.round((fa - fb) / 90) % 4) + 4) % 4;
+}
+
+interface Wall {
+  vertical: boolean; // constant x
+  c: number; // the constant coordinate
+  lo: number;
+  hi: number;
+  n: number; // interior side: +1 / -1 along the other axis
+}
+
+function walls(poly: Vec2[]): Wall[] {
+  const ccw = signedArea(poly) > 0;
+  const out: Wall[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    if (Math.hypot(dx, dz) < 0.2) continue;
+    // interior = left of the edge for positive area: left normal (-dz, dx)
+    const nx = (ccw ? -dz : dz) / Math.hypot(dx, dz);
+    const nz = (ccw ? dx : -dx) / Math.hypot(dx, dz);
+    if (Math.abs(dx) < Math.abs(dz)) out.push({ vertical: true, c: (a[0] + b[0]) / 2, lo: Math.min(a[1], b[1]), hi: Math.max(a[1], b[1]), n: Math.sign(nx) });
+    else out.push({ vertical: false, c: (a[1] + b[1]) / 2, lo: Math.min(a[0], b[0]), hi: Math.max(a[0], b[0]), n: Math.sign(nz) });
+  }
+  return out;
+}
+
+const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+
+/** Total length of walls of B (shifted) lying on walls of A with the same interior side. */
+function matchScore(A: Wall[], B: Wall[], dx: number, dz: number, tol: number): { score: number; ex: number[]; ez: number[] } {
+  let score = 0;
+  const ex: number[] = [];
+  const ez: number[] = [];
+  for (const b of B) {
+    let best = 0;
+    let diff = 0;
+    for (const a of A) {
+      if (a.vertical !== b.vertical || a.n !== b.n) continue;
+      const bc = b.c + (b.vertical ? dx : dz);
+      if (Math.abs(bc - a.c) > tol) continue;
+      const sh = b.vertical ? dz : dx;
+      const ov = overlap(a.lo, a.hi, b.lo + sh, b.hi + sh);
+      if (ov > best) {
+        best = ov;
+        diff = a.c - bc;
+      }
+    }
+    if (best > 0) {
+      score += best;
+      (b.vertical ? ex : ez).push(diff);
+    }
+  }
+  return { score, ex, ez };
+}
+
+/** Length of walls lying inside the other polygon's open floor (more than 0.2 m from its boundary on both sides):
+ * a spot saw empty floor there, so another spot's wall cannot be there. */
+function intrusion(W: Wall[], polys: Vec2[][], dx: number, dz: number): number {
+  let len = 0;
+  const step = 0.2;
+  for (const w of W) {
+    for (let t = w.lo + step / 2; t < w.hi; t += step) {
+      const x = (w.vertical ? w.c : t) + dx;
+      const z = (w.vertical ? t : w.c) + dz;
+      const off = 0.2;
+      const a: Vec2 = w.vertical ? [x - off, z] : [x, z - off];
+      const b: Vec2 = w.vertical ? [x + off, z] : [x, z + off];
+      if (polys.some((p) => pointInPoly(a[0], a[1], p) && pointInPoly(b[0], b[1], p))) len += step;
+    }
+  }
+  return len;
+}
+
+/** Shift for spot b (rotation already set) that lays its walls onto the walls of the spots in `fixed`. */
+export function autoShift(fixed: Spot[], b: Spot): { dx: number; dz: number; score: number } {
+  const A = fixed.flatMap((s) => walls(placed(s).poly));
+  const B = walls(placed({ ...b, dx: 0, dz: 0 }).poly);
+  const cand = (vertical: boolean) => {
+    const out = new Set<number>();
+    for (const a of A) for (const w of B) if (a.vertical === vertical && w.vertical === vertical && a.n === w.n) out.add(round(a.c - w.c, 2));
+    return [...out];
+  };
+  const cx = cand(true);
+  const cz = cand(false);
+  const fixedPolys = fixed.map((s) => placed(s).poly);
+  const bPoly = placed({ ...b, dx: 0, dz: 0 }).poly;
+  let best = { dx: b.dx, dz: b.dz, score: -Infinity };
+  for (const dx of cx.length ? cx : [0])
+    for (const dz of cz.length ? cz : [0]) {
+      const { score: m } = matchScore(A, B, dx, dz, 0.3);
+      if (m <= 0) continue;
+      // walls of B crossing floor the fixed spots saw as open, and vice versa
+      const bShift = bPoly.map(([x, z]) => [x + dx, z + dz] as Vec2);
+      const pen = intrusion(B, fixedPolys, dx, dz) + intrusion(A, [bShift], 0, 0);
+      const score = m - 1.5 * pen;
+      if (score > best.score + 1e-6) best = { dx, dz, score };
+    }
+  if (best.score === -Infinity) best = { dx: b.dx, dz: b.dz, score: 0 };
+  // least-squares refinement: average the residuals of the matched walls
+  const { ex, ez } = matchScore(A, B, best.dx, best.dz, 0.35);
+  const mean = (v: number[]) => (v.length ? v.reduce((p, q) => p + q, 0) / v.length : 0);
+  return { dx: round(best.dx + mean(ex), 3), dz: round(best.dz + mean(ez), 3), score: round(best.score, 2) };
+}
+
+/** Rotation guess + shift for every spot relative to the first one. */
+export function autoAlign(spots: Spot[]): Spot[] {
+  const out: Spot[] = [{ ...spots[0], k: 0, dx: 0, dz: 0 }];
+  for (const s of spots.slice(1)) {
+    const k = guessTurns(spots[0].room, s.room);
+    const { dx, dz } = autoShift(out, { ...s, k });
+    out.push({ ...s, k, dx, dz });
+  }
+  return out;
+}
+
+export function pointInPoly(x: number, z: number, poly: Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i];
+    const [xj, zj] = poly[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Average wall coordinates that different spots measured for the same wall (within tol, same interior side). */
+function averageWalls(polys: Vec2[][], tol = 0.35): Vec2[][] {
+  const ws = polys.map(walls);
+  const groups: { vertical: boolean; n: number; cs: number[] }[] = [];
+  for (const W of ws)
+    for (const w of W) {
+      const g = groups.find((q) => q.vertical === w.vertical && q.n === w.n && Math.abs(q.cs.reduce((a, b) => a + b, 0) / q.cs.length - w.c) < tol);
+      if (g) g.cs.push(w.c);
+      else groups.push({ vertical: w.vertical, n: w.n, cs: [w.c] });
+    }
+  const snap = (v: number, vertical: boolean) => {
+    let best: number | null = null;
+    let bd = tol;
+    for (const g of groups) {
+      if (g.vertical !== vertical || g.cs.length < 2) continue;
+      const m = g.cs.reduce((a, b) => a + b, 0) / g.cs.length;
+      if (Math.abs(m - v) < bd) {
+        bd = Math.abs(m - v);
+        best = m;
+      }
+    }
+    return best ?? v;
+  };
+  return polys.map((p) => p.map(([x, z]) => [snap(x, true), snap(z, false)] as Vec2));
+}
+
+/** Union of rectilinear polygons on a grid -> outer boundary (largest loop), collinear points removed. */
+export function unionPolygon(polys: Vec2[][], cell = 0.05): Vec2[] {
+  const xs = polys.flat().map((p) => p[0]);
+  const zs = polys.flat().map((p) => p[1]);
+  const x0 = Math.min(...xs) - cell;
+  const z0 = Math.min(...zs) - cell;
+  const nx = Math.ceil((Math.max(...xs) - x0) / cell) + 2;
+  const nz = Math.ceil((Math.max(...zs) - z0) / cell) + 2;
+  const g = new Uint8Array(nx * nz);
+  for (let j = 0; j < nz; j++)
+    for (let i = 0; i < nx; i++) {
+      const x = x0 + (i + 0.5) * cell;
+      const z = z0 + (j + 0.5) * cell;
+      if (polys.some((p) => pointInPoly(x, z, p))) g[j * nx + i] = 1;
+    }
+  const at = (i: number, j: number) => (i >= 0 && j >= 0 && i < nx && j < nz ? g[j * nx + i] : 0);
+  // directed boundary edges with the inside on the left (in grid coords i -> x, j -> z), keyed by start corner
+  const next = new Map<string, [number, number][]>();
+  const add = (a: [number, number], b: [number, number]) => {
+    const k = `${a[0]},${a[1]}`;
+    const l = next.get(k) ?? [];
+    l.push(b);
+    next.set(k, l);
+  };
+  for (let j = 0; j <= nz; j++)
+    for (let i = 0; i <= nx; i++) {
+      if (at(i, j) && !at(i, j - 1)) add([i + 1, j], [i, j]); // top edge of an inside cell
+      if (at(i, j) && !at(i, j + 1)) add([i, j + 1], [i + 1, j + 1]); // bottom
+      if (at(i, j) && !at(i - 1, j)) add([i, j], [i, j + 1]); // left
+      if (at(i, j) && !at(i + 1, j)) add([i + 1, j + 1], [i + 1, j]); // right
+    }
+  const loops: [number, number][][] = [];
+  while (next.size) {
+    const startKey = next.keys().next().value as string;
+    const start = startKey.split(',').map(Number) as [number, number];
+    const loop: [number, number][] = [start];
+    let cur = start;
+    for (let guard = 0; guard < 1e6; guard++) {
+      const k = `${cur[0]},${cur[1]}`;
+      const l = next.get(k);
+      if (!l || !l.length) break;
+      const nb = l.pop()!;
+      if (!l.length) next.delete(k);
+      if (nb[0] === start[0] && nb[1] === start[1]) break;
+      loop.push(nb);
+      cur = nb;
+    }
+    loops.push(loop);
+  }
+  const area = (l: [number, number][]) => Math.abs(signedArea(l.map(([i, j]) => [i, j] as Vec2)));
+  const outer = loops.sort((a, b) => area(b) - area(a))[0] ?? [];
+  const pts = outer.map(([i, j]) => [round(x0 + i * cell, 3), round(z0 + j * cell, 3)] as Vec2);
+  // drop collinear points
+  const out: Vec2[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[(i + pts.length - 1) % pts.length];
+    const b = pts[i];
+    const c = pts[(i + 1) % pts.length];
+    const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(cross) > 1e-9) out.push(b);
+  }
+  if (signedArea(out) < 0) out.reverse();
+  return out;
+}
+
+/** Merge aligned spots into one room. The first spot stays the representative pano (texture.panorama_path). */
+export function mergeSpots(spots: Spot[]): RoomJson {
+  const P = spots.map(placed);
+  const polys = averageWalls(P.map((p) => p.poly));
+  let poly = unionPolygon(polys);
+  const mx = Math.min(...poly.map((p) => p[0]));
+  const mz = Math.min(...poly.map((p) => p[1]));
+  poly = poly.map(([x, z]) => [round(x - mx), round(z - mz)]);
+  const panoramas: PanoRef[] = spots.map((s, i) => ({
+    path: s.room.texture?.panorama_path ?? '',
+    camera_position: [round(P[i].cam[0] - mx), P[i].cam[1], round(P[i].cam[2] - mz)],
+    pano_forward: [round(P[i].fwd[0], 4), round(P[i].fwd[1], 4)],
+  }));
+  const base = spots[0].room;
+  const H = spots.reduce((a, s) => a + s.room.ceiling_height, 0) / spots.length;
+  return {
+    version: 1, unit: 'm', up: 'y',
+    floor_polygon: poly,
+    ceiling_height: round(H),
+    openings: [],
+    scale: base.scale,
+    texture: { panorama_path: panoramas[0].path, camera_position: panoramas[0].camera_position, pano_forward: panoramas[0].pano_forward, panoramas } as RoomJson['texture'],
+    user_corrected: false,
+    merged_from: spots.map((s) => ({ room_id: s.id, k: s.k, dx: s.dx, dz: s.dz })),
+  };
+}

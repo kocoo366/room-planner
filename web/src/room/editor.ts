@@ -10,8 +10,9 @@ import {
   squareUp,
   setWallLength, signedArea, splitWall, wallEnds, wallLength, type RoomJson, type Vec2,
 } from './model';
-import { buildShell, disposeGroup, loadPano, roomCenter } from './shell';
+import { buildShell, disposeGroup, loadPanoViews, roomCenter, type PanoView } from './shell';
 import { outputUrl } from '../api/client';
+import { openMerge } from './merge-ui';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const GRID = 0.05; // drag snap (m)
@@ -50,6 +51,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   const undoBtn = h('button', { type: 'button', class: 'btn' }, '되돌리기');
   const squareBtn = h('button', { type: 'button', class: 'btn' }, '직각으로 정리');
   const newBtn = h('button', { type: 'button', class: 'btn ghost' }, '새 방 직접 그리기');
+  const mergeBtn = h('button', { type: 'button', class: 'btn' }, '지점 합치기');
   const status = h('div', { class: 'status' });
   const banner = h('div', { class: 'banner' });
   const svg = svgEl('svg', { class: 'plan' });
@@ -60,7 +62,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   const heightBox = h('div', { class: 'height-box' });
   const toggle3d = h('button', { type: 'button', class: 'btn ghost small' }, '3D 미리보기 닫기');
   // S1: room photo (pano) on walls/floor/ceiling
-  let panoTex: THREE.Texture | null = null;
+  let panoViews: PanoView[] | null = null;
   let panoOn = true;
   const panoBtn = h('button', { type: 'button', class: 'btn ghost small', style: 'display:none' }, '사진 끄기');
   panoBtn.onclick = () => {
@@ -76,7 +78,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, squareBtn, newBtn),
+    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, newBtn),
     status,
     banner,
     h('div', { class: 'room-edit' },
@@ -98,7 +100,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       scene.remove(shell);
       disposeGroup(shell);
     }
-    shell = buildShell(room, { selectedWall: sel?.kind === 'wall' ? sel.i : null, pano: panoOn ? panoTex : null });
+    shell = buildShell(room, { selectedWall: sel?.kind === 'wall' ? sel.i : null, panos: panoOn ? panoViews : null });
     scene.add(shell);
     if (frame) {
       const { cx, cz, size } = roomCenter(room);
@@ -361,13 +363,12 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     dirty = false;
     undo.length = 0;
     nameInput.value = row?.name ?? '';
-    panoTex = null;
+    panoViews = null;
     panoBtn.style.display = 'none';
-    const path = room?.texture?.panorama_path;
-    const pp = loadPano(path ? outputUrl(path) : null);
-    pp?.then((t) => {
+    const pp = room ? loadPanoViews(room, outputUrl) : null;
+    pp?.then((v) => {
       if (current !== row) return;
-      panoTex = t;
+      panoViews = v;
       panoBtn.style.display = '';
       update3d();
     }).catch(() => (status.textContent = '방 사진(파노라마)을 불러오지 못했어요.'));
@@ -429,6 +430,17 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       status.textContent = (e as Error).message;
       saveBtn.disabled = false;
     }
+  };
+
+  mergeBtn.onclick = () => {
+    if (dirty && !confirmDiscard()) return;
+    openMerge(rows, (row) => {
+      rows.unshift(row);
+      picker.prepend(h('option', { value: row.id }, row.name ?? '방'));
+      picker.value = row.id;
+      load(row);
+      status.textContent = '지점을 합친 새 방을 저장했어요.';
+    });
   };
 
   newBtn.onclick = async () => {
