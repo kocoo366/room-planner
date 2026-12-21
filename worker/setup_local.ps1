@@ -53,6 +53,7 @@ if (-not (Cuda-Ok)) {
         if (Cuda-Ok) { break }
     }
 }
+if (-not (Cuda-Ok)) { throw 'PyTorch with CUDA could not be installed (see the pip messages above). Fix that first, then run this script again.' }
 & $Py -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
 
 Step '4/7 Worker packages + MoGe-2 (weights CC BY-NC-SA 4.0: non-commercial)'
