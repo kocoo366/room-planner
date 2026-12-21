@@ -244,6 +244,8 @@ Cutlines:
 
 - 12/21 (U3) code done: web/src/room/merge.ts (spot pose = 90-deg turns guessed from pano_forward headings + 2D shift by voting coinciding walls with the same interior side, penalising walls that cross floor another spot saw open, least-squares refine; union on a 5 cm grid with walls measured by several spots averaged; texture.panoramas[] {path, camera_position, pano_forward}, merged_from) + merge-ui.ts ("지점 합치기" in room editor: auto align, drag + snap, 90-deg turn, save as new room). Shell shader takes up to 4 panos (nearest camera on the interior side; interior from polygon orientation, floor/ceiling fixed). Layout editor inside view walks through spots. Tests: meeting room 3 spots -> 4.30 x 3.60 (true 4.2 x 3.6); synthetic U (wing spot seeing part of the main room) -> correct; wing-only polygon can still mis-snap -> manual. Worker stores params.group as room.capture_group.
 
+- 12/21 U3 lounge test (4 spots, shape free, import_360 --shape): per-spot HorizonNet poor in this open space with mixed exposed/flat ceilings: main-room spot 6.5 x 14.5 vs 9.6 x 18.4; corridor spots 2.7 / 1.8 m wide vs 2.0. Camera headings not kept (44, -3, 6, -37 deg) -> 90-deg turn guess ambiguous; auto merge not U-like even after squaring spot outlines (added). Multi-pano shell: one photo per wall, one photo for floor/ceiling in convex rooms (no seams through furniture). Q1 on Colab 17/35 when disconnected (resumable).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

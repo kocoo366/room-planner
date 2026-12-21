@@ -101,7 +101,7 @@ def group_rooms(items):
     return rooms
 
 
-def import_once(dcim, sb, tripod, dry, state):
+def import_once(dcim, sb, tripod, dry, state, shape='rect'):
     jpgs, insp = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
     if insp and not jpgs:
@@ -135,7 +135,7 @@ def import_once(dcim, sb, tripod, dry, state):
                 key = f'{uuid.uuid4()}/pano.jpg'
                 sb.storage.from_('inputs').upload(key, buf.tobytes(), {'content-type': 'image/jpeg'})
                 params = {'capture': 'pano', 'camera_height_m': tripod, 'tripod_height_m': tripod,
-                          'room_shape': 'rect', 'name': label, 'source': 'import_360',
+                          'room_shape': shape, 'name': label, 'source': 'import_360',
                           'group': {'room': tag, 'spot': k, 'spots': len(room)}}
                 job = sb.table('jobs').insert({'type': 'room_layout', 'params': params,
                                                'input_paths': [f'inputs/{key}']}).execute().data[0]
@@ -152,6 +152,7 @@ def main():
     ap.add_argument('--dcim', help='DCIM folder (default: auto-detect a camera drive)')
     ap.add_argument('--once', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--shape', choices=['rect', 'free'], default='rect', help='free = L/U-shaped or open spaces')
     ap.add_argument('--tripod', type=float, default=None, help='tripod height m (default TRIPOD_HEIGHT_M or 1.4)')
     a = ap.parse_args()
     load_env()
@@ -169,7 +170,7 @@ def main():
         for d in drives:
             if d not in seen:
                 print(f'camera found: {d}', flush=True)
-            n = import_once(d, sb, tripod, a.dry_run, state)
+            n = import_once(d, sb, tripod, a.dry_run, state, a.shape)
             if n and not a.dry_run:
                 json.dump(state, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
                 print(f'  {n} photo(s) imported. Results appear in the app (방 편집) in about a minute.', flush=True)

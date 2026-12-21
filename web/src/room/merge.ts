@@ -3,7 +3,7 @@
 // rotation k plus a 2D shift. Rotation guess: camera headings (pano_forward); shift: vote over coinciding walls,
 // refined by least squares. Result: union polygon (5 cm grid) with nearby walls averaged, plus every spot's
 // pano + camera in texture.panoramas[] (contract addition, section 9 12/21). Pure functions, no DOM.
-import { round, signedArea, type RoomJson, type Vec2 } from './model';
+import { clone, round, signedArea, squareUp, type RoomJson, type Vec2 } from './model';
 
 export interface Spot {
   id: string;
@@ -37,7 +37,23 @@ export function placed(s: Spot): { poly: Vec2[]; cam: [number, number, number]; 
   };
   const c = s.room.texture?.camera_position ?? [0, 1.5, 0];
   const [cx, cz] = t([c[0], c[2]]);
-  return { poly: s.room.floor_polygon.map(t), cam: [cx, c[1], cz], fwd: rot(s.room.texture?.pano_forward ?? [0, -1], s.k) };
+  return { poly: squared(s.room).map(t), cam: [cx, c[1], cz], fwd: rot(s.room.texture?.pano_forward ?? [0, -1], s.k) };
+}
+
+const squaredCache = new WeakMap<RoomJson, Vec2[]>();
+/** Spot outline with every wall made horizontal/vertical (general layouts can have slanted pieces), in the
+ * spot's own frame (squareUp may shift the polygon, so it is shifted back to keep the camera in place). */
+function squared(room: RoomJson): Vec2[] {
+  let p = squaredCache.get(room);
+  if (!p) {
+    const r = clone(room);
+    const x0 = Math.min(...room.floor_polygon.map((q) => q[0]));
+    const z0 = Math.min(...room.floor_polygon.map((q) => q[1]));
+    squareUp(r); // normalizes to min 0
+    p = r.floor_polygon.map(([x, z]) => [x + x0, z + z0] as Vec2);
+    squaredCache.set(room, p);
+  }
+  return p;
 }
 
 /** Quarter turns that bring spot b's camera heading closest to spot a's (camera kept facing the same way). */
