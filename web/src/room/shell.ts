@@ -42,6 +42,7 @@ uniform sampler2D pano3;
 uniform vec3 cams[${MAX_PANOS}];
 uniform float yaws[${MAX_PANOS}];
 uniform int count;
+uniform int forced; // >= 0: one camera for the whole surface (walls: no seam across the wall)
 uniform float inward; // +1 / -1: sign that turns the geometry normal into the interior normal
 uniform vec3 fallback;
 uniform float tint;
@@ -63,11 +64,12 @@ void main() {
   int best = 0;
   float bd = 1e9;
   for (int i = 0; i < ${MAX_PANOS}; i++) {
-    if (i >= count) break;
+    if (i >= count || forced >= 0) break;
     float dist = distance(cams[i], vWorld);
     if (dot(n, cams[i] - vWorld) <= 0.0) dist += 1000.0;
     if (dist < bd) { bd = dist; best = i; }
   }
+  if (forced >= 0) best = forced;
   float lat;
   vec2 uv = panoUv(cams[best], yaws[best], lat);
   vec3 c;
@@ -88,7 +90,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-function panoMaterial(views: PanoView[], inward: number, fallback: number, tint = 0, wallSize: [number, number] = [0, 0]): THREE.ShaderMaterial {
+function panoMaterial(views: PanoView[], inward: number, fallback: number, tint = 0, wallSize: [number, number] = [0, 0], forced = -1): THREE.ShaderMaterial {
   const v = views.slice(0, MAX_PANOS);
   const tex = (i: number) => (v[i] ?? v[0]).tex;
   const cams = Array.from({ length: MAX_PANOS }, (_, i) => new THREE.Vector3(...((v[i] ?? v[0]).cam as [number, number, number])));
@@ -102,6 +104,7 @@ function panoMaterial(views: PanoView[], inward: number, fallback: number, tint 
       cams: { value: cams },
       yaws: { value: yaws },
       count: { value: v.length },
+      forced: { value: forced },
       inward: { value: inward },
       fallback: { value: new THREE.Color(fallback) },
       tint: { value: tint },
@@ -147,6 +150,54 @@ export function loadPanoViews(room: RoomJson, url: (path: string) => string): Pr
   return Promise.all(refs.map((r) => loadPano(url(r.path))!.then((tex) => ({ tex, cam: r.cam, fwd: r.fwd }))));
 }
 
+/** One camera per wall: the nearest to the wall's middle on its interior side, so a wall is never split
+ * between two photos (seams cut furniture in half). -1 with a single pano. */
+function wallCamera(views: PanoView[], a: [number, number], b: [number, number], inward: number): number {
+  if (views.length < 2) return -1;
+  const mx = (a[0] + b[0]) / 2;
+  const mz = (a[1] + b[1]) / 2;
+  const nx = -(b[1] - a[1]) * inward;
+  const nz = (b[0] - a[0]) * inward;
+  let best = 0;
+  let bd = Infinity;
+  views.slice(0, MAX_PANOS).forEach((v, i) => {
+    const dx = v.cam[0] - mx;
+    const dz = v.cam[2] - mz;
+    const d = Math.hypot(dx, dz) + (dx * nx + dz * nz <= 0 ? 1000 : 0);
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+function isConvex(p: [number, number][]): boolean {
+  let sign = 0;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length], c = p[(i + 2) % p.length];
+    const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(cr) < 1e-9) continue;
+    if (sign && Math.sign(cr) !== sign) return false;
+    sign = Math.sign(cr);
+  }
+  return true;
+}
+
+function centralCamera(views: PanoView[], room: RoomJson): number {
+  const { cx, cz } = roomCenter(room);
+  let best = 0;
+  let bd = Infinity;
+  views.slice(0, MAX_PANOS).forEach((v, i) => {
+    const d = Math.hypot(v.cam[0] - cx, v.cam[2] - cz);
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
 const OPENING_COLOR = { door: 0xffb84f, window: 0x6fd3ff };
 
 export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group {
@@ -164,15 +215,18 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
   const pano = views.length > 0;
   // wall geometry normal = left of the wall direction; interior is on the left for positive area
   const wallIn = signedArea(room.floor_polygon) > 0 ? 1 : -1;
+  // convex room (every spot sees the whole floor): one photo for floor and ceiling = no seam through the
+  // table; non-convex (L/U): nearest camera per point, since one spot cannot see the wings
+  const flatCam = views.length > 1 && isConvex(room.floor_polygon) ? centralCamera(views, room) : -1;
   const floor = new THREE.Mesh(
     new THREE.ShapeGeometry(shape),
-    pano ? panoMaterial(views, 1, 0xb9b1a3) : new THREE.MeshStandardMaterial({ color: 0xb9b1a3, side: THREE.DoubleSide }),
+    pano ? panoMaterial(views, 1, 0xb9b1a3, 0, [0, 0], flatCam) : new THREE.MeshStandardMaterial({ color: 0xb9b1a3, side: THREE.DoubleSide }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.name = 'floor';
   g.add(floor);
   if (pano) {
-    const ceil = new THREE.Mesh(new THREE.ShapeGeometry(shape), panoMaterial(views, -1, 0xf2f2f0));
+    const ceil = new THREE.Mesh(new THREE.ShapeGeometry(shape), panoMaterial(views, -1, 0xf2f2f0, 0, [0, 0], flatCam));
     ceil.rotation.x = -Math.PI / 2;
     ceil.position.y = H;
     ceil.name = 'ceiling';
@@ -197,7 +251,7 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
     const wall = new THREE.Mesh(
       new THREE.ShapeGeometry(s),
       pano
-        ? panoMaterial(views, wallIn, 0xe8e6e1, sel ? 0.35 : 0, [L, H])
+        ? panoMaterial(views, wallIn, 0xe8e6e1, sel ? 0.35 : 0, [L, H], wallCamera(views, a, b, wallIn))
         : new THREE.MeshStandardMaterial({ color: sel ? 0x0a84ff : 0xe8e6e1, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }),
     );
     const wg = new THREE.Group();
