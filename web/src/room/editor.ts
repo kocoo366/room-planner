@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { h } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
-import { createRoom, listRooms, saveRoom, type RoomRow } from '../api/rooms';
+import { deleteRoom, createRoom, listRooms, saveRoom, type RoomRow } from '../api/rooms';
 import {
   addOpening, clone, defaultRoom, finalize, isSimple, moveVertex, nearlySquare, normalize, removeVertex, round, scaleRoom,
   squareUp,
@@ -48,6 +48,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   const picker = h('select', {});
   const nameInput = h('input', { type: 'text', placeholder: '방 이름', style: 'width:140px' });
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
+  const delBtn = h('button', { type: 'button', class: 'btn ghost danger' }, '방 삭제');
   const undoBtn = h('button', { type: 'button', class: 'btn' }, '되돌리기');
   const squareBtn = h('button', { type: 'button', class: 'btn' }, '직각으로 정리');
   const newBtn = h('button', { type: 'button', class: 'btn ghost' }, '새 방 직접 그리기');
@@ -78,7 +79,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, newBtn),
+    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, newBtn, delBtn),
     status,
     banner,
     h('div', { class: 'room-edit' },
@@ -431,6 +432,30 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     } catch (e) {
       status.textContent = (e as Error).message;
       saveBtn.disabled = false;
+    }
+  };
+
+  // delete: second tap within 4 s confirms (no browser dialogs)
+  let delArmed = 0;
+  delBtn.onclick = async () => {
+    if (!current) return;
+    if (Date.now() - delArmed > 4000) {
+      delArmed = Date.now();
+      status.textContent = `"${current.name ?? '방'}"을(를) 삭제할까요? 4초 안에 [방 삭제]를 한 번 더 누르세요.`;
+      return;
+    }
+    delArmed = 0;
+    try {
+      await deleteRoom(current);
+      const gone = current;
+      rows = rows.filter((r) => r.id !== gone.id);
+      dirty = false;
+      picker.replaceChildren(...rows.map((r) => h('option', { value: r.id }, `${r.name ?? '방'} · ${new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`)));
+      if (rows[0]) picker.value = rows[0].id;
+      load(rows[0] ?? null);
+      status.textContent = `"${gone.name ?? '방'}"을(를) 삭제했어요.`;
+    } catch (e) {
+      status.textContent = (e as Error).message;
     }
   };
 

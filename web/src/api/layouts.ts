@@ -6,7 +6,7 @@ export interface FurnitureRow {
   id: string;
   name: string | null;
   category: Category;
-  dims_m: { w: number; d: number; h: number };
+  dims_m: { w: number; d: number; h: number; deleted?: boolean };
   glb_path: string | null;
   thumb_path: string | null;
   created_at: string;
@@ -33,7 +33,13 @@ export interface LayoutRow {
 export async function listFurniture(): Promise<FurnitureRow[]> {
   const { data, error } = await supabase().from('furniture').select('*').not('glb_path', 'is', null).order('created_at', { ascending: false });
   if (error) throw new Error(`가구 목록 조회 실패: ${error.message}`);
-  return data as FurnitureRow[];
+  return (data as FurnitureRow[]).filter((f) => !f.dims_m?.deleted);
+}
+
+/** Delete = hide (anon may not delete rows): flag in dims_m, the furniture is no longer listed. */
+export async function deleteFurniture(f: FurnitureRow): Promise<void> {
+  const { error } = await supabase().from('furniture').update({ dims_m: { ...f.dims_m, deleted: true } }).eq('id', f.id);
+  if (error) throw new Error(`가구 삭제 실패: ${error.message}`);
 }
 
 export async function listLayouts(roomId: string): Promise<LayoutRow[]> {

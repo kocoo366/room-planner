@@ -7,7 +7,7 @@ import { h } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
-import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
+import { deleteFurniture, listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
@@ -319,7 +319,25 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     }
     for (const f of furniture) {
       const { w, d, h: ht } = f.dims_m;
-      catalog.append(h('button', {
+      const del = h('button', { type: 'button', class: 'cat-del', title: '가구 삭제', 'aria-label': '가구 삭제' }, '삭제');
+      del.onclick = async (ev: Event) => {
+        ev.stopPropagation();
+        // second tap within 4 s confirms (no browser dialogs)
+        if (del.dataset.armed && Date.now() - Number(del.dataset.armed) < 4000) {
+          try {
+            await deleteFurniture(f);
+            furniture = furniture.filter((x) => x.id !== f.id);
+            renderCatalog();
+          } catch (e) {
+            warnBox.textContent = (e as Error).message;
+          }
+          return;
+        }
+        del.dataset.armed = String(Date.now());
+        del.textContent = '한 번 더';
+        setTimeout(() => { del.textContent = '삭제'; delete del.dataset.armed; }, 4000);
+      };
+      catalog.append(h('div', { class: 'cat-row' }, h('button', {
         type: 'button', class: 'cat-item',
         onclick: () => {
           if (!room) return;
@@ -330,7 +348,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
         },
       },
       f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '' }) : '',
-      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))));
+      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))), del));
     }
   }
 

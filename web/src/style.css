@@ -213,6 +213,10 @@ summary { padding: 8px 0; color: var(--label-2); cursor: pointer; }
 .cat-item:active { transform: scale(0.98); background: var(--bg-3); }
 .cat-item img { width: 56px; height: 56px; object-fit: contain; background: #000; border-radius: var(--r-s); }
 .cat-item small { color: var(--label-2); }
+.cat-row { display: flex; gap: 6px; align-items: stretch; }
+.cat-row .cat-item { flex: 1; margin-bottom: 0; }
+.cat-del { flex: none; min-width: 56px; border: none; border-radius: var(--r-s); background: var(--red-soft); color: var(--red); font: inherit; font-size: 13px; cursor: pointer; }
+.btn.danger { color: var(--red); }
 .warn-list { margin: 6px 0; padding-left: 18px; font-size: 15px; line-height: 1.5; }
 .warn-list .warn { color: var(--yellow); }
 .warn-list .bad { color: var(--red); }

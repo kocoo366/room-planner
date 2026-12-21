@@ -11,10 +11,20 @@ export interface RoomRow {
   updated_at: string;
 }
 
-export async function listRooms(limit = 30): Promise<RoomRow[]> {
+export async function listRooms(limit = 60): Promise<RoomRow[]> {
   const { data, error } = await supabase().from('rooms').select('*').order('created_at', { ascending: false }).limit(limit);
   if (error) throw new Error(`방 목록 조회 실패: ${error.message}`);
-  return data as RoomRow[];
+  return (data as RoomRow[]).filter((r) => !(r.room as RoomJson & { deleted?: boolean }).deleted);
+}
+
+/**
+ * Delete = hide (anon may not delete rows, by design of the RLS in supabase/001_init.sql): the room is
+ * marked deleted and no longer listed; its files stay in storage until a cleanup. Undo = clear the flag.
+ */
+export async function deleteRoom(row: RoomRow): Promise<void> {
+  const room = { ...row.room, deleted: true, deleted_at: new Date().toISOString() };
+  const { error } = await supabase().from('rooms').update({ room }).eq('id', row.id);
+  if (error) throw new Error(`방 삭제 실패: ${error.message}`);
 }
 
 export async function saveRoom(id: string, room: RoomJson, name?: string): Promise<RoomRow> {
