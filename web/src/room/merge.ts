@@ -278,7 +278,7 @@ export function pointInPoly(x: number, z: number, poly: Vec2[]): boolean {
 }
 
 /** Average wall coordinates that different spots measured for the same wall (within tol, same interior side). */
-function averageWalls(polys: Vec2[][], cams: Vec2[] = [], tol = 0.35): Vec2[][] {
+export function averageWalls(polys: Vec2[][], cams: Vec2[] = [], tol = 0.35): Vec2[][] {
   // depth error grows ~ distance^2 (far walls sit near the horizon) -> the nearer spot's measurement counts more
   const ws = polys.map(walls);
   const groups: { vertical: boolean; n: number; cs: number[]; w: number[] }[] = [];
@@ -309,6 +309,82 @@ function averageWalls(polys: Vec2[][], cams: Vec2[] = [], tol = 0.35): Vec2[][] 
     return best ?? v;
   };
   return polys.map((p) => p.map(([x, z]) => [snap(x, true), snap(z, false)] as Vec2));
+}
+
+/** Where the segment a->b leaves polygon poly (inside -> outside): distance from a and the edge index. */
+function exits(a: Vec2, b: Vec2, poly: Vec2[]): { t: number; edge: number }[] {
+  const out: { t: number; edge: number }[] = [];
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const L = Math.hypot(dx, dz);
+  if (L < 1e-9) return out;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const ex = q[0] - p[0];
+    const ez = q[1] - p[1];
+    const den = dx * ez - dz * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((p[0] - a[0]) * ez - (p[1] - a[1]) * ex) / den;
+    const u = ((p[0] - a[0]) * dz - (p[1] - a[1]) * dx) / den;
+    if (t <= 0 || t >= 1 || u < 0 || u > 1) continue;
+    const e = 0.01 / L;
+    const before = pointInPoly(a[0] + dx * (t - e), a[1] + dz * (t - e), poly);
+    const after = pointInPoly(a[0] + dx * (t + e), a[1] + dz * (t + e), poly);
+    if (before && !after) out.push({ t: t * L, edge: i });
+  }
+  return out;
+}
+
+/** Keep the part of poly on the side of the axis line (x = v or z = v) where point keep lies. */
+function clipAxis(poly: Vec2[], axis: 0 | 1, v: number, keep: Vec2): Vec2[] {
+  const sgn = keep[axis] >= v ? 1 : -1;
+  const inside = (p: Vec2) => sgn * (p[axis] - v) >= -1e-9;
+  const out: Vec2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    if (inside(p)) out.push(p);
+    if (inside(p) !== inside(q)) {
+      const t = (v - p[axis]) / (q[axis] - p[axis]);
+      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+  }
+  return out;
+}
+
+const BEYOND = 0.3; // m: how far behind another spot's wall a wall must be to count as "seen through"
+
+/**
+ * A photo that looks out of its own rectangle through another one (an arm's open end into the lounge) reads
+ * its wall at the far side of that room. When the sight line to one of its walls leaves another spot's room
+ * through a wall that spot measured from closer, cut the polygon at that wall (axis-aligned, so the outline
+ * stays square). Photos of the same rectangle are left to wall averaging.
+ */
+export function trimSeenThrough(polys: Vec2[][], cams: Vec2[], groups?: (number | null)[]): Vec2[][] {
+  return polys.map((poly, a) => {
+    let out = poly;
+    const ca = cams[a];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i];
+      const q = poly[(i + 1) % poly.length];
+      const m: Vec2 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+      const dA = Math.hypot(m[0] - ca[0], m[1] - ca[1]);
+      for (let b = 0; b < polys.length; b++) {
+        if (b === a || (groups && groups[a] != null && groups[a] === groups[b])) continue;
+        for (const { t, edge } of exits(ca, m, polys[b])) {
+          if (dA - t < BEYOND) continue;
+          const e: Vec2 = [ca[0] + ((m[0] - ca[0]) * t) / dA, ca[1] + ((m[1] - ca[1]) * t) / dA];
+          if (Math.hypot(e[0] - cams[b][0], e[1] - cams[b][1]) >= dA) continue;
+          const w0 = polys[b][edge];
+          const w1 = polys[b][(edge + 1) % polys[b].length];
+          const axis: 0 | 1 = Math.abs(w1[0] - w0[0]) < Math.abs(w1[1] - w0[1]) ? 0 : 1;
+          out = clipAxis(out, axis, (w0[axis] + w1[axis]) / 2, ca);
+        }
+      }
+    }
+    return out.length >= 3 ? out : poly;
+  });
 }
 
 /** Union of rectilinear polygons on a grid -> outer boundary (largest loop), collinear points removed. */
@@ -379,8 +455,9 @@ export function unionPolygon(polys: Vec2[][], cell = 0.05): Vec2[] {
 /** Merge aligned spots into one room. The first spot stays the representative pano (texture.panorama_path). */
 export function mergeSpots(spots: Spot[]): RoomJson {
   const P = spots.map(placed);
-  const polys = averageWalls(P.map((p) => p.poly), P.map((p) => [p.cam[0], p.cam[2]] as Vec2));
-  let poly = unionPolygon(polys);
+  const cams = P.map((p) => [p.cam[0], p.cam[2]] as Vec2);
+  const polys = averageWalls(P.map((p) => p.poly), cams);
+  let poly = unionPolygon(trimSeenThrough(polys, cams, spots.map(rectOf)));
   const mx = Math.min(...poly.map((p) => p[0]));
   const mz = Math.min(...poly.map((p) => p[1]));
   poly = poly.map(([x, z]) => [round(x - mx), round(z - mz)]);
