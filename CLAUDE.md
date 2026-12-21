@@ -258,6 +258,8 @@ Cutlines:
 
 - 12/21 lounge main room truth 9.6 x 18.4 = handheld laser (user) -> auto main-room size ~0.6x is a real error (open: far walls compressed? to investigate). Merge UI (user: could not tell rectangles apart or their facing): list grouped by rectangle ("사각형 r", spots r-1/r-2, one colour per rectangle, rectangle 1 = fixed reference), each rectangle shows its 360 photo unfolded on its plan (web/src/room/spot-photo.ts: floor from above inside, walls folded outward in a 1.6 m band) so windows/doors show which side is which; chosen rectangle opaque, others faint.
 
+- 12/21 user saved the U lounge merge (room f2803d67, 6 spots, manual placement = answer key). Bug: textured shell took max 4 panos -> photos 5-6 (arm B) missing, its walls painted from far cameras ("room photo looks strange") -> MAX_PANOS 8, shader samplers generated. Arm B photos disagree in length (8.72 vs 10.95: the open end into the lounge is read at different depths).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

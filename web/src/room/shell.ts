@@ -22,7 +22,7 @@ export interface ShellOptions {
 // pano_forward = (sin a, -cos a) (worker room_layout.build_room). Lat from the horizon, v_tex = 0.5 + lat / pi.
 // Surfaces seen from outside the room (viewer on the far side of the interior normal) are dropped,
 // so the orbit view looks into the room like a dollhouse.
-const MAX_PANOS = 4;
+const MAX_PANOS = 8; // 12/21: was 4 -> 6-photo U room lost photos 5-6 (WebGL2 guarantees 16 texture units)
 const panoVert = `
 varying vec3 vWorld;
 varying vec3 vNormalW;
@@ -35,10 +35,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const panoFrag = `
-uniform sampler2D pano0;
-uniform sampler2D pano1;
-uniform sampler2D pano2;
-uniform sampler2D pano3;
+${Array.from({ length: MAX_PANOS }, (_, i) => `uniform sampler2D pano${i};`).join('\n')}
 uniform vec3 cams[${MAX_PANOS}];
 uniform float yaws[${MAX_PANOS}];
 uniform int count;
@@ -73,10 +70,7 @@ void main() {
   float lat;
   vec2 uv = panoUv(cams[best], yaws[best], lat);
   vec3 c;
-  if (best == 0) c = texture2D(pano0, uv).rgb;
-  else if (best == 1) c = texture2D(pano1, uv).rgb;
-  else if (best == 2) c = texture2D(pano2, uv).rgb;
-  else c = texture2D(pano3, uv).rgb;
+  ${Array.from({ length: MAX_PANOS }, (_, i) => (i < MAX_PANOS - 1 ? `if (best == ${i}) c = texture2D(pano${i}, uv).rgb;\n  else ` : `c = texture2D(pano${i}, uv).rgb;`)).join('')}
   // not covered by the photos = black, but only near the poles: black things (TV screen, chair legs) stay
   if (abs(lat) > 0.6 && max(c.r, max(c.g, c.b)) < 0.02) c = fallback;
   if (wallSize.x > 0.0) {
@@ -97,10 +91,7 @@ function panoMaterial(views: PanoView[], inward: number, fallback: number, tint 
   const yaws = Array.from({ length: MAX_PANOS }, (_, i) => Math.atan2((v[i] ?? v[0]).fwd[0], -(v[i] ?? v[0]).fwd[1]));
   return new THREE.ShaderMaterial({
     uniforms: {
-      pano0: { value: tex(0) },
-      pano1: { value: tex(1) },
-      pano2: { value: tex(2) },
-      pano3: { value: tex(3) },
+      ...Object.fromEntries(Array.from({ length: MAX_PANOS }, (_, i) => [`pano${i}`, { value: tex(i) }])),
       cams: { value: cams },
       yaws: { value: yaws },
       count: { value: v.length },
