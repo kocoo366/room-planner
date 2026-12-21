@@ -6,7 +6,8 @@
 - Laptop/PC: browser for the app, import program, room worker.
 - Phone or PC (furniture photos).
 - Colab free T4 (furniture 3D, depth check).
-- The tablet (T20) was dropped on 12/21. The app still opens there, and its guided capture is kept as a secondary path.
+- Main devices: laptop + 360 camera, for capture, merge, editing and the demo.
+- Tablet (T20): secondary only (viewer, optional guided capture). Decided 12/21.
 
 ## Core value
 No floor plan and no tape measure: capture the room, photograph the furniture, place it in 3D.
