@@ -105,7 +105,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     if (frame) {
       const { cx, cz, size } = roomCenter(room);
       controls.target.set(cx, room.ceiling_height * 0.3, cz);
-      camera.position.set(cx + size * 0.9, size * 1.1, cz + size * 1.2);
+      camera.position.set(cx + size * 0.55, size * 0.75, cz + size * 0.8); // fill the small preview
       controls.update();
     }
     render();
@@ -138,7 +138,8 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     if (!room) return;
     const xs = room.floor_polygon.map((p) => p[0]);
     const zs = room.floor_polygon.map((p) => p[1]);
-    const pad = 0.9;
+    // wall-length labels sit ~unit*1.6 outside the walls and scale with the room -> padding must scale too
+    const pad = 0.9 + 0.09 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
     const x0 = Math.min(...xs) - pad;
     const z0 = Math.min(...zs) - pad;
     vb = { x: x0, y: z0, w: Math.max(...xs) + pad - x0, h: Math.max(...zs) + pad - z0 };
