@@ -18,6 +18,7 @@ Geometry: meters, Y-up, right-handed. Plan coords (x, z) with the camera at the 
 """
 import json
 import math
+import os
 import time
 
 import cv2
@@ -27,6 +28,7 @@ from pipelines import horizon, scale, stitch
 
 PANO_W = 2048
 MAX_PANO_BYTES = 1024 * 1024
+DEPTH_CHECK = os.environ.get('DEPTH_CHECK') == '1'  # optional MoGe-2 wall correction (worker/.env)
 MIN_PER_ROW = 6
 # Q2 eval period (until T12): keep room photos (~8 MB/room) so the pipeline can be re-run locally on them
 KEEP_INPUTS = True
@@ -265,7 +267,8 @@ def handle(sb, job):
     if capture == 'pano':
         if len(keys) != 1:
             raise ValueError('capture=pano needs exactly 1 input')
-        pano, sinfo = make_pano(None, pano=_download(sb, keys[0]))
+        original = _download(sb, keys[0])
+        pano, sinfo = make_pano(None, pano=original)
     elif capture == 'frames':
         up = sorted(k for k in keys if '/up/' in k)
         down = sorted(k for k in keys if '/down/' in k)
@@ -277,6 +280,18 @@ def handle(sb, job):
         raise ValueError(f'unknown capture: {capture}')
 
     room, cor_id, hinfo = process(pano, cam_h, sinfo, params.get('room_shape', 'rect'), cam_sigma)
+    if DEPTH_CHECK and capture == 'pano' and params.get('tripod_height_m'):
+        # 12/21: MoGe-2 moves walls that HorizonNet put on built-ins (bench / counter) to the real wall.
+        # Weights CC BY-NC-SA (non-commercial). Off unless DEPTH_CHECK=1 (needs a GPU to be quick: ~3 min on CPU).
+        try:
+            from pipelines import depth_check
+            pts = depth_check.measure(cv2.resize(original, (4096, 2048), interpolation=cv2.INTER_AREA), room)
+            new, rep = depth_check.correct(room, pts)
+            if any(r['shift_m'] for r in rep):
+                room['depth_check'] = {'model': depth_check.MODEL_ID, 'horizonnet_polygon': room['floor_polygon'], 'walls': rep}
+                room['floor_polygon'] = new
+        except Exception as e:  # never lose the HorizonNet result because of the optional check
+            print(f'  depth check skipped: {e}')
     out = sb.storage.from_('outputs')
     pano_key = f'{jid}/pano.jpg'
     out.upload(pano_key, encode_jpg(pano), {'content-type': 'image/jpeg', 'upsert': 'true'})

@@ -54,8 +54,9 @@ def main():
                'new_polygon': new, 'walls': rep, 'seconds': round(time.time() - t0, 1)}
         print(f"  -> depth {row['new']} ({row['seconds']} s)", flush=True)
         res.append(row)
-        if a.update:
-            room = dict(r['room'], floor_polygon=new, depth_check={'model': D.MODEL_ID, 'walls': rep})
+        if a.update and any(w['shift_m'] for w in rep) and 'depth_check' not in r['room']:
+            # keep the HorizonNet outline so the change can be undone
+            room = dict(r['room'], floor_polygon=new, depth_check={'model': D.MODEL_ID, 'horizonnet_polygon': r['room']['floor_polygon'], 'walls': rep})
             sb.table('rooms').update({'room': room}).eq('id', r['id']).execute()
     json.dump(res, open(os.path.join(a.out, 'depth_batch.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     print('\n| room | HorizonNet (m) | + depth (m) |\n|---|---|---|')
