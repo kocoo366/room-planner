@@ -119,6 +119,14 @@ All → docs/eval.md (tables + sample images).
 | T13 | 12/22 | Bug fixes, UI copy, worker/README restart steps | — | 0 critical bugs |
 | T14 | 12/23 | Rehearsal + docs/demo.md (URL, scenario, data fusion, eval summary) | R10 | done |
 
+**12/21 replan (section 9): T11-T14 replaced by docs/room-planner-upgrade-plan-2026-12-18.md section 14:**
+| Date | User | Claude Code | Output |
+|---|---|---|---|
+| 12/21 | Q1 on Colab; local worker key; tripod 360 shot of meeting room | U0 local room worker -> U1 360 pano + tripod height -> import program B | worker running, meeting-room 360 result, "plug in and done" |
+| 12/22 | U-shaped lounge 2-3 spots (previous spot's walls partly visible) | U3 multi-spot upload + manual merge screen (auto merge if time) | U-room plan |
+| 12/23 | T20 integration, rehearsal | Q1/Q2 -> docs/eval.md, bug fixes, docs/demo.md; stage 2 lighting if time | eval + demo |
+Cut order if late: stage 2 -> auto merge (keep manual) -> Q1 objects 35 -> 20.
+
 Cutlines:
 - T02 fail → low-vram/res512 → move worker to Kaggle free GPU (same design) → else replan with user.
 - T03 fail → try 1 alternative (multi-photo + MoGe-2 planes) → else replan with user (Must, don't drop).
@@ -147,6 +155,13 @@ Cutlines:
 - 12/09 (T02) TRELLIS.2 on T4: official min 24GB + flash-attn (no sm75). Colab = Py3.13 + CUDA13 → no xformers/torch2.6; use Colab torch + worker/pipelines/attn_shim.py (fake xformers.ops on torch SDPA, CPU-tested vs naive), ckpt dtype bf16→fp16 (T4 no bf16), low_vram=True. Its pipeline.json rembg = briaai/RMBG-2.0 (non-commercial) → patched to ZhengPeng7/BiRefNet (MIT, matches §3). Conditioner facebook/dinov3-vitl16-pretrain-lvd1689m is gated=manual, license "other" (DINOv3 License) → needs Meta approval (R3). Colab free RAM 12.7GB → stock from_pretrained (5×1.3B eager) crashes; use trellis_compat.load_pipeline_lazy (build on GPU on access, free flow models after each stage). FlexGEMM Triton autotune hangs on T4 (>45min in shape decoder) → trellis_compat replaces spconv fwd with chunked im2col+cuBLAS and grid_sample weighted-sum with torch (both CPU-tested vs naive).
 
 - 12/18 (T11) Q1 camera convention VERIFIED (visual hull from VP01..05 GT masks; hull reprojection IoU 0.66-0.96, transposed R -> empty hull): AI Hub 35 v_images rotation_matrix = camera-to-world row-major, Blender camera (looks -Z, up +Y), translation_vector = camera centre, world Z-up, intrinsic_matrix K (f 1247, c 720, 1440 px). Objects roughly bbox-centred at origin but not always (chair O0257 off by 5.6 cm in depth). Depth is unobservable from VP01 -> report main IoU with one fitted depth shift (VP01 image kept fixed, translation only) + strict IoU without it. Generated GLB glTF (Y-up, front +z) -> world (x, -z, y).
+
+- 12/21 UPGRADE (user decision, docs/room-planner-upgrade-plan-2026-12-18.md): implement upgrade stages 0-3 (must), 4 (goal); 3DGS later (moved from Won't to section 11). Deadline 12/23 kept; section 7 T11-T14 replaced by plan section 14 (no 12/21 freeze). Q1/Q2 still Must.
+  - D1 worker split (changes section 3): room_layout runs on a local PC worker (worker/local_worker.py, CPU ok; for now this dev PC: AMD 740M, no CUDA), furniture3d + Q1 stay on Colab T4. loop.requeue_stale now requeues only its own job types (two workers).
+  - D2/D3 360 input: Insta360 X4 Air on a tripod, one equirect JPG per spot (in-camera stitching ON; .insp = unstitched, not accepted). Uses existing capture=pano path; new param tripod_height_m (measured, log-sigma 0.02 -> 048 ceiling prior is near-zero weight, check only). Tripod height 1.4 m (user).
+  - D4 Insta360 SDK kept outside the public repo (C:/dev/_ext/insta360-sdk), path via gitignored config; SDK work after deadline.
+  - D5 import program B: camera USB "file transfer" -> program detects new JPGs on a DCIM drive -> groups into room/spots -> upload + job. D6 T20 = viewer if the Insta360 app is too slow there.
+  - Contract additions (allowed): room_layout params tripod_height_m, spot list; room.json texture.panoramas[] {path, camera_position}; furniture3d params views[].
 
 ## 10. Progress log (append: date (Txx) / done / left / next / blocked)
 - 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.

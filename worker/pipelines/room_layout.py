@@ -30,13 +30,14 @@ MAX_PANO_BYTES = 1024 * 1024
 MIN_PER_ROW = 6
 # Q2 eval period (until T12): keep room photos (~8 MB/room) so the pipeline can be re-run locally on them
 KEEP_INPUTS = True
+TRIPOD_SIGMA = 0.02  # log-sigma of a tape-measured tripod height (~3 cm at 1.4 m)
 
 
 def setup(repo_dir=None, ckpt_path=None):
     horizon.setup(repo_dir, ckpt_path)
 
 
-def build_room(cor_id, z0, z1, camera_height_m, align=0.0):
+def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None):
     """HorizonNet corners -> room dict (without texture path). Uses ceiling corners (HorizonNet derives
     the layout shape from the ceiling boundary; floor only fixes z1). align (rad): plan rotation that makes
     the walls axis-aligned (from horizon.infer); the pano's centre direction follows (texture.pano_forward)."""
@@ -47,7 +48,7 @@ def build_room(cor_id, z0, z1, camera_height_m, align=0.0):
     # The camera stands inside the room, so consecutive corners are < 180 deg apart. If not, the cuboid fit
     # moved the corners far from the detected wall-wall peaks (distorted pano) -> don't trust the scale.
     consistent = bool(np.diff(lons + [lons[0] + 2 * math.pi]).max() < math.pi)
-    sc = scale.estimate(camera_height_m, ceil_units, force_low=not consistent)
+    sc = scale.estimate(camera_height_m, ceil_units, force_low=not consistent, sigma_camera=camera_sigma)
     m = sc.pop('meters_per_unit')
     pts = []
     for lon, lat in corners:
@@ -109,10 +110,10 @@ def make_pano(images_up, images_down=None, pano=None, log=print, meta=None):
     return p, info
 
 
-def process(pano, camera_height_m, stitch_info=None, shape='rect'):
+def process(pano, camera_height_m, stitch_info=None, shape='rect', camera_sigma=None):
     """shape 'rect' -> 4-corner cuboid fit; 'free' (L/U-shaped rooms) -> general layout (cuboid fallback)."""
     cor_id, z0, z1, kind, align = horizon.infer(pano, force_cuboid=shape != 'free')
-    room = build_room(cor_id, z0, z1, camera_height_m, align)
+    room = build_room(cor_id, z0, z1, camera_height_m, align, camera_sigma)
     if stitch_info and stitch_info.get('down_aligned') is False:  # up/down rows not joined -> scale unreliable
         room['scale']['confidence'] = 'low'
         room['capture_warning'] = 'rows_not_overlapping'
@@ -163,6 +164,10 @@ def handle(sb, job):
     jid = job['id']
     params = job.get('params') or {}
     cam_h = float(params.get('camera_height_m') or 1.5)
+    cam_sigma = None
+    if params.get('tripod_height_m'):  # 360 camera on a tripod: measured height -> trust it (12/21)
+        cam_h = float(params['tripod_height_m'])
+        cam_sigma = TRIPOD_SIGMA
     if not 0.5 <= cam_h <= 2.5:
         raise ValueError(f'camera_height_m out of range: {cam_h}')
     keys = [_key(p) for p in (job.get('input_paths') or [])]
@@ -181,7 +186,7 @@ def handle(sb, job):
     else:
         raise ValueError(f'unknown capture: {capture}')
 
-    room, cor_id, hinfo = process(pano, cam_h, sinfo, params.get('room_shape', 'rect'))
+    room, cor_id, hinfo = process(pano, cam_h, sinfo, params.get('room_shape', 'rect'), cam_sigma)
     out = sb.storage.from_('outputs')
     pano_key = f'{jid}/pano.jpg'
     out.upload(pano_key, encode_jpg(pano), {'content-type': 'image/jpeg', 'upsert': 'true'})

@@ -1,4 +1,4 @@
-# Worker (Colab free T4)
+# Workers (12/21: room = local PC, furniture = Colab free T4)
 
 Polls Supabase `jobs` every 3 s, runs the pipeline for the job type, uploads results.
 Code: `loop.py` (claim → run → done/error), `pipelines/*.py` (one per job type), `worker.ipynb` (setup / secrets / loop cells only).
@@ -17,11 +17,17 @@ Code: `loop.py` (claim → run → done/error), `pipelines/*.py` (one per job ty
 
 If Colab disconnects: nothing is lost. Jobs stay `pending` (or `running` → put back to `pending` on start). Reopen and Run all.
 
+## Local room worker (PC, since 12/21)
+Handles `room_layout` (+ `ping`) only; CPU is enough (~1 min per room). Colab keeps `furniture3d` → in worker.ipynb set `ROOM = False`.
+1. Once: copy `worker/.env.example` → `worker/.env` (gitignored) and paste the service_role key yourself. `SUPABASE_URL` is the same as in web/.env.
+2. Once: HorizonNet clone at `C:/dev/_ext/HorizonNet` (checkpoint downloads on first run) — or set `HORIZONNET_DIR` in worker/.env.
+3. Start: `C:\dev\room-planner\.venv\Scripts\python.exe worker\local_worker.py` from the repo folder. Prints `worker started; handlers=['ping', 'room_layout']`. Stop: Ctrl+C. Restart any time: pending jobs wait, our own `running` jobs are put back to `pending`.
+
 ## Job flow
 `pending` → `claim_job(types)` → `running` → `done` (+ `result`) or `error` (+ `error`).
 Only job types with a handler are claimed; others wait (e.g. furniture3d while `FURNITURE = False`).
 
 ## Outputs
 - furniture3d: `outputs/<job>/model.glb`, `thumb.png` + `furniture` row.
-- room_layout: `outputs/<job>/room.json`, `pano.jpg` (<=1 MB), `layout.jpg` (debug: detected corners) + `rooms` row. `scale.confidence` low (cues disagree or `layout_consistent` false) -> app asks one wall length.
+- room_layout (`capture` frames | pano; 360 camera: `capture=pano` + `tripod_height_m`): `outputs/<job>/room.json`, `pano.jpg` (<=1 MB), `layout.jpg` (debug: detected corners) + `rooms` row. `scale.confidence` low (cues disagree or `layout_consistent` false) -> app asks one wall length.
 - Local check of a captured room vs tape: `python scripts/eval_room.py captures/<room>` (HorizonNet clone at C:/dev/_ext/HorizonNet).

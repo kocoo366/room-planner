@@ -4,7 +4,7 @@ Used by worker.ipynb (Colab). Contract: CLAUDE.md section 3 (jobs table).
   pending --claim_job()--> running --handler ok--> done (result)
                                     --exception--> error (error text)
 Only types with a registered handler are claimed; others stay 'pending' (supabase/003).
-A Colab drop leaves a job 'running'; on start we put those back to 'pending' (single worker).
+A Colab drop leaves a job 'running'; on start we put those of our own types back to 'pending'.
 """
 import json
 import time
@@ -39,7 +39,10 @@ def connect(url: str, service_key: str) -> Client:
 def requeue_stale(sb: Client, retry_errors: bool = False) -> int:
     """'running' (Colab dropped mid-job) -> 'pending'. With retry_errors, also failed jobs of types we
     handle (a restart usually follows a fix), so each restart retries them once."""
-    rows = sb.table("jobs").update({"status": "pending"}).eq("status", "running").execute().data or []
+    # only our own job types: with two workers (PC = room_layout, Colab = furniture3d) the other one's
+    # running jobs must not be put back (they'd run twice)
+    rows = sb.table("jobs").update({"status": "pending"}).eq("status", "running").in_(
+        "type", sorted(HANDLERS)).execute().data or []
     if retry_errors:
         rows += sb.table("jobs").update({"status": "pending", "error": None}).eq("status", "error").in_(
             "type", sorted(HANDLERS)).execute().data or []

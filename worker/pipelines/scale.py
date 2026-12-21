@@ -30,7 +30,7 @@ def ceiling_prior():
         return dict(TEMP_CEILING_PRIOR)
 
 
-def estimate(camera_height_m, ceiling_units, force_low=False):
+def estimate(camera_height_m, ceiling_units, force_low=False, sigma_camera=None):
     """ceiling_units: floor-to-ceiling height in floor units. Returns the contract's scale dict
     plus 'meters_per_unit' (internal) and the prior used. force_low: the layout itself is suspect."""
     prior = ceiling_prior()
@@ -39,7 +39,8 @@ def estimate(camera_height_m, ceiling_units, force_low=False):
     r = s_b / s_a
     dev = abs(math.log(r))
     sig_b = prior['std_log']
-    sigma = math.hypot(SIGMA_CAMERA, sig_b)
+    sig_a = SIGMA_CAMERA if sigma_camera is None else float(sigma_camera)  # tripod (measured) -> ~0.02
+    sigma = math.hypot(sig_a, sig_b)
     if force_low:
         conf = 'low'
     elif dev <= 0.5 * sigma:
@@ -48,10 +49,11 @@ def estimate(camera_height_m, ceiling_units, force_low=False):
         conf = 'medium'
     else:
         conf = 'low'
-    w_b = (1 / sig_b ** 2) / (1 / SIGMA_CAMERA ** 2 + 1 / sig_b ** 2)  # weight of the prior cue
+    w_b = (1 / sig_b ** 2) / (1 / sig_a ** 2 + 1 / sig_b ** 2)  # weight of the prior cue
     final = math.exp(w_b * math.log(r)) if conf != 'low' else 1.0
     return {
         "camera_height_m": s_a,
+        "camera_sigma_log": sig_a,
         "estimates": {"camera_height": 1.0, "ceiling_prior_048": round(r, 3)},
         "final_factor": round(final, 3),
         "confidence": conf,

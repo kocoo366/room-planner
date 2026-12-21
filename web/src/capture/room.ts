@@ -3,7 +3,7 @@
 import { createJob, type Job } from '../api/client';
 import { newFolderId, uploadInputs } from '../api/upload';
 import { fileButton, h } from '../shared/dom';
-import { shrinkAll, type Shrunk } from '../shared/image';
+import { shrinkAll, shrinkPhoto, type Shrunk } from '../shared/image';
 import { openAutoCapture, type ShotMeta } from './auto';
 
 const MIN_PER_ROW = 8;
@@ -73,13 +73,15 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     h('option', { value: 'free' }, '그 외 (ㄱ자·ㄷ자 등)'));
   const heightInput = h('input', { type: 'number', step: '0.05', min: '0.8', max: '2.0', value: '1.5', inputmode: 'decimal' });
   const panoShots: Shrunk[] = [];
+  const tripodInput = h('input', { type: 'number', step: 0.01, min: 0.5, max: 2.5, value: localStorage.getItem('tripodH') ?? '1.4' });
+  tripodInput.addEventListener('change', () => localStorage.setItem('tripodH', tripodInput.value));
   const panoInfo = h('span', { class: 'count' });
 
   async function submit(mode: 'frames' | 'pano') {
     if (busy) return;
-    const camH = Number(heightInput.value);
-    if (!(camH >= 0.8 && camH <= 2.0)) {
-      status.textContent = '태블릿 높이를 0.8~2.0m 사이로 입력하세요';
+    const camH = Number(mode === 'pano' ? tripodInput.value : heightInput.value);
+    if (!(camH >= 0.5 && camH <= 2.5)) {
+      status.textContent = mode === 'pano' ? '카메라 높이를 0.5~2.5m 사이로 입력하세요' : '태블릿 높이를 0.5~2.5m 사이로 입력하세요';
       return;
     }
     const folder = newFolderId();
@@ -102,6 +104,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     try {
       const paths = await uploadInputs(items, (d, t) => (status.textContent = `업로드 중 ${d}/${t}`));
       const params: Record<string, unknown> = { capture: mode, camera_height_m: camH, room_shape: shapeSelect.value };
+      if (mode === 'pano') params.tripod_height_m = camH; // measured tripod height (360 camera)
       if (mode === 'frames') {
         params.rows = { up: rows[0].shots.length, down: rows[1].shots.length };
         // guided capture: per-shot tilt (accelerometer) + rough yaw (preview tracking) for the stitcher
@@ -172,8 +175,9 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     h(
       'details',
       {},
-      h('summary', {}, '360° 파노라마 사진 1장으로 올리기 (선택)'),
-      h('div', { class: 'hint' }, '가로:세로 = 2:1 전체 파노라마(equirectangular)만 됩니다.'),
+      h('summary', {}, '360° 카메라 사진 1장으로 올리기'),
+      h('div', { class: 'hint' }, '카메라 내 스티칭을 켠 360° 사진(.jpg, 가로:세로 = 2:1)만 됩니다. .insp 파일은 안 돼요.'),
+      h('label', { class: 'field' }, '카메라 높이 (m, 바닥에서 렌즈 중심까지) ', tripodInput),
       h(
         'div',
         { class: 'actions' },
@@ -181,7 +185,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
           if (busy) return;
           busy = true;
           try {
-            panoShots.splice(0, panoShots.length, ...(await shrinkAll(f.slice(0, 1))));
+            panoShots.splice(0, panoShots.length, await shrinkPhoto(f[0], 4096, 0.9)); // keep detail for the textured room
             const p = panoShots[0];
             const ratio = p.width / p.height;
             panoInfo.textContent = `${p.width}×${p.height}${Math.abs(ratio - 2) > 0.1 ? ' ⚠ 2:1이 아님' : ' ✓'}`;
