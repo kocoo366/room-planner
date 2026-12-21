@@ -40,6 +40,34 @@ export function placed(s: Spot): { poly: Vec2[]; cam: [number, number, number]; 
   return { poly: squared(s.room).map(t), cam: [cx, c[1], cz], fwd: rot(s.room.texture?.pano_forward ?? [0, -1], s.k) };
 }
 
+const axisAligned = (a: Vec2, b: Vec2, tol = 0.12) => {
+  const dx = Math.abs(b[0] - a[0]);
+  const dz = Math.abs(b[1] - a[1]);
+  return Math.min(dx, dz) <= tol * Math.max(Math.hypot(dx, dz), 1e-6);
+};
+
+/** Same as worker room_layout.fix_corner_order: corners nearly in line with the camera can come out swapped
+ * (two slanted walls = sawtooth). Swap a neighbour pair when that makes the walls around it axis-aligned. */
+export function fixCornerOrder(poly: Vec2[]): Vec2[] {
+  const p = poly.map((q) => [...q] as Vec2);
+  const n = p.length;
+  if (n < 6) return p;
+  for (let pass = 0; pass < n; pass++) {
+    let changed = false;
+    for (let i = 0; i < n; i++) {
+      const [a, b, c, d] = [-1, 0, 1, 2].map((k) => p[(i + k + n) % n]);
+      const before = axisAligned(a, b) && axisAligned(b, c) && axisAligned(c, d);
+      if (!before && axisAligned(a, c) && axisAligned(c, b) && axisAligned(b, d)) {
+        p[i] = c;
+        p[(i + 1) % n] = b;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return p;
+}
+
 const squaredCache = new WeakMap<RoomJson, Vec2[]>();
 /** Spot outline with every wall made horizontal/vertical (general layouts can have slanted pieces), in the
  * spot's own frame (squareUp may shift the polygon, so it is shifted back to keep the camera in place). */
@@ -49,6 +77,7 @@ function squared(room: RoomJson): Vec2[] {
     const r = clone(room);
     const x0 = Math.min(...room.floor_polygon.map((q) => q[0]));
     const z0 = Math.min(...room.floor_polygon.map((q) => q[1]));
+    r.floor_polygon = fixCornerOrder(r.floor_polygon);
     squareUp(r); // normalizes to min 0
     p = r.floor_polygon.map(([x, z]) => [x + x0, z + z0] as Vec2);
     squaredCache.set(room, p);
@@ -157,7 +186,7 @@ export function autoShift(fixed: Spot[], b: Spot): { dx: number; dz: number; sco
       // walls of B crossing floor the fixed spots saw as open, and vice versa
       const bShift = bPoly.map(([x, z]) => [x + dx, z + dz] as Vec2);
       const pen = intrusion(B, fixedPolys, dx, dz) + intrusion(A, [bShift], 0, 0);
-      const score = m - 1.5 * pen;
+      const score = m - 1.0 * pen;
       if (score > best.score + 1e-6) best = { dx, dz, score };
     }
   if (best.score === -Infinity) best = { dx: b.dx, dz: b.dz, score: 0 };
@@ -176,11 +205,22 @@ export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot
   const out: Spot[] = [{ ...spots[0], k: 0, dx: 0, dz: 0 }];
   const rest = spots.slice(1).map((s, i) => ({ s, p: known[i + 1] ?? null }));
   for (const { s, p } of rest) if (p) out.push({ ...s, ...p });
-  for (const { s, p } of rest) {
-    if (p) continue;
-    const k = guessTurns(spots[0].room, s.room);
-    const { dx, dz } = autoShift(out, { ...s, k });
-    out.push({ ...s, k, dx, dz });
+  // camera headings are not reliable (the camera can be set down any way) -> try all four quarter turns,
+  // keep the best wall match; the heading guess only breaks ties. Spots that match best go first.
+  const todo = rest.filter((r) => !r.p).map((r) => r.s);
+  while (todo.length) {
+    let best: { i: number; k: number; dx: number; dz: number; score: number } | null = null;
+    todo.forEach((s, i) => {
+      const g = guessTurns(spots[0].room, s.room);
+      for (let k = 0; k < 4; k++) {
+        const r = autoShift(out, { ...s, k });
+        const score = r.score + (k === g ? 0.01 : 0);
+        if (!best || score > best.score) best = { i, k, dx: r.dx, dz: r.dz, score };
+      }
+    });
+    const b = best!;
+    const [s] = todo.splice(b.i, 1);
+    out.push({ ...s, k: b.k, dx: b.dx, dz: b.dz });
   }
   const order = new Map(spots.map((s, i) => [s.id, i]));
   return out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);

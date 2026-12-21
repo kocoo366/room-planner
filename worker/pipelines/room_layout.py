@@ -37,6 +37,32 @@ def setup(repo_dir=None, ckpt_path=None):
     horizon.setup(repo_dir, ckpt_path)
 
 
+def _axis(a, b, tol=0.12):
+    dx, dz = abs(b[0] - a[0]), abs(b[1] - a[1])
+    return min(dx, dz) <= tol * max(math.hypot(dx, dz), 1e-6)
+
+
+def fix_corner_order(pts):
+    """Corners almost in line with the camera (a wall seen edge-on) can come out of HorizonNet in swapped
+    order -> two slanted walls forming a sawtooth. Swap such a neighbour pair when that makes every wall
+    around it axis-aligned (12/21 lounge spot 2)."""
+    pts = list(pts)
+    n = len(pts)
+    if n < 6:
+        return pts
+    for _ in range(n):
+        changed = False
+        for i in range(n):
+            a, b, c, d = (pts[(i + k) % n] for k in (-1, 0, 1, 2))
+            before = _axis(a, b) and _axis(b, c) and _axis(c, d)
+            if not before and _axis(a, c) and _axis(c, b) and _axis(b, d):
+                pts[i % n], pts[(i + 1) % n] = c, b
+                changed = True
+        if not changed:
+            break
+    return pts
+
+
 def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None):
     """HorizonNet corners -> room dict (without texture path). Uses ceiling corners (HorizonNet derives
     the layout shape from the ceiling boundary; floor only fixes z1). align (rad): plan rotation that makes
@@ -56,6 +82,7 @@ def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None):
         pts.append((d * math.sin(lon), -d * math.cos(lon)))
     ca, sa = math.cos(align), math.sin(align)  # u += align rotates plan points CCW in (x, z) math axes
     pts = [(x * ca - z * sa, x * sa + z * ca) for x, z in pts]
+    pts = fix_corner_order(pts)
     # wall 0 = wall crossing lon 0 (first shot): start at the last corner with lon <= 0
     neg = [i for i, l in enumerate(lons) if l <= 0]
     i0 = neg[-1] if neg else len(pts) - 1

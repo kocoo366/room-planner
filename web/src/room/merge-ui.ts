@@ -88,7 +88,12 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     const P = spots.map(placed);
     let merged: Vec2[] = [];
     try {
-      merged = mergeSpots(spots).floor_polygon;
+      // mergeSpots moves the result to min 0; shift it back into spot 1's frame (where the outlines are drawn)
+      const m = mergeSpots(spots);
+      const c = m.texture!.camera_position!;
+      const ox = P[0].cam[0] - c[0];
+      const oz = P[0].cam[2] - c[2];
+      merged = m.floor_polygon.map(([x, z]) => [x + ox, z + oz] as Vec2);
     } catch { /* preview only */ }
     const all = P.flatMap((p) => p.poly);
     const x0 = Math.min(...all.map((p) => p[0])) - 1;
