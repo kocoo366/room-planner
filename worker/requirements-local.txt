@@ -1,0 +1,14 @@
+# Local room worker (PC / home laptop), on top of requirements.txt. Versions = the office PC venv (12/21).
+# torch / torchvision: install separately - CPU wheels on a PC without NVIDIA, CUDA 12 wheels on the RTX 2060 laptop.
+numpy==2.5.5
+scipy==1.18.1
+shapely==2.2.0
+pillow==13.0.0
+huggingface_hub==2.8.0
+click==8.5.1
+tqdm==4.70.1
+# MoGe-2 for DEPTH_CHECK=1 (code MIT, weights CC BY-NC-SA 4.0 = non-commercial). Installed with --no-deps
+# (its own deps would replace the pinned opencv and pull UI/training packages):
+#   pip install --no-deps git+https://github.com/microsoft/MoGe.git
+#   pip install --no-deps "utils3d_moge @ git+https://github.com/EasternJournalist/utils3d-moge.git@62f09d58509485564e24d5d9f6aac9ee9ebc0c37"
+#   pip install --no-deps "pipeline @ git+https://github.com/EasternJournalist/pipeline.git@1c511390d90226c00c101f34b84df26a0f8789b4"

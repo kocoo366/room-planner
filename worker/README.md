@@ -23,6 +23,25 @@ Handles `room_layout` (+ `ping`) only; CPU is enough (~1 min per room). Colab ke
 2. Once: HorizonNet clone at `C:/dev/_ext/HorizonNet` (checkpoint downloads on first run) — or set `HORIZONNET_DIR` in worker/.env.
 3. Start: `C:\dev\room-planner\.venv\Scripts\python.exe worker\local_worker.py` from the repo folder. Prints `worker started; handlers=['ping', 'room_layout']`. Stop: Ctrl+C. Restart any time: pending jobs wait, our own `running` jobs are put back to `pending`.
 
+## Home laptop room worker (RTX 2060 6 GB, recommended for the depth check)
+Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-2 depth check about 15-30 s per photo (estimate; CPU about 3 min). TRELLIS (7.3 GB VRAM) does not fit, so furniture stays on Colab.
+**Run only one room worker at a time.** Both would claim `room_layout`, and the office PC (no DEPTH_CHECK) would give uncorrected rooms.
+1. Install Git and Python 3.12 (python.org, tick "Add to PATH").
+2. In PowerShell:
+   ```
+   cd C:\dev; git clone https://github.com/kocoo366/room-planner.git; cd room-planner
+   py -3.12 -m venv .venv
+   .venv\Scripts\python.exe -m pip install --upgrade pip
+   .venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+   .venv\Scripts\python.exe -m pip install -r worker\requirements.txt -r worker\requirements-local.txt
+   ```
+   Then install the three MoGe lines from `worker/requirements-local.txt`.
+3. Install HorizonNet: `git clone https://github.com/sunset1995/HorizonNet.git C:\dev\_ext\HorizonNet`, then `git -C C:\dev\_ext\HorizonNet checkout 43b7fdea131e306f781a57b5476dd37390040fa5`. The checkpoint downloads on the first run.
+4. Create `worker/.env` from `.env.example`. Paste the service key yourself, and add `DEPTH_CHECK=1`.
+5. Check the GPU: `.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"` must print `True ... RTX 2060`.
+6. Start: `.venv\Scripts\python.exe worker\local_worker.py`. The output must show `HorizonNet ready on cuda`. The first room downloads MoGe-2 (about 1.3 GB).
+7. 360 import also runs here, with the camera plugged into this laptop (see above).
+
 ## 360 camera import (program B, PC)
 1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).
 2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
