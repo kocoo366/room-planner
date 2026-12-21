@@ -28,6 +28,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   const chosen = defaultGroup(cands);
   let spots: Spot[] = [];
   let sel = 1;
+  let single = false; // true: move/turn only the chosen photo; false: its whole rectangle
 
   const overlay = h('div', { class: 'mg' });
   const status = h('div', { class: 'status' });
@@ -38,7 +39,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   const closeBtn = h('button', { type: 'button', class: 'btn ghost' }, '닫기');
   overlay.append(
     h('div', { class: 'mg-top' }, h('h2', {}, '지점 합치기'), h('div', { class: 'actions' }, autoBtn, saveBtn, closeBtn)),
-    h('p', { class: 'hint' }, '사각형마다 사진을 펼쳐 보여 줘요: 안쪽은 위에서 본 바닥, 바깥 띠는 벽을 눕혀 펼친 모습(창문·문 위치로 방향 확인). 사각형을 골라 끌면 그 사각형의 사진들이 함께 움직이고, 90° 회전도 함께 돌아요. 사각형 1은 기준이라 고정이에요.'),
+    h('p', { class: 'hint' }, '사각형마다 사진을 펼쳐 보여 줘요: 안쪽은 위에서 본 바닥, 바깥 띠는 벽을 눕혀 펼친 모습(창문·문 위치로 방향 확인). 목록에서 "사각형 (함께)"를 누르면 두 장이 함께, "r-1 한 장만"을 누르면 그 사진만 끌리고 돌아요. 회전은 그 카메라 자리를 중심으로 돌아요.'),
     h('div', { class: 'mg-body' }, h('div', { class: 'mg-plan-box' }, svg), list),
     status,
   );
@@ -52,7 +53,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     const fresh = spots.some((s) => !keep.has(s.id));
     if (spots.length && !spots.some((s, i) => i > 0 && (s.k || s.dx || s.dz))) spots = autoAlign(spots);
     if (fresh && spots.length > 1 && started) void autoFromPhotos();
-    sel = Math.min(Math.max(sel, 1), Math.max(spots.length - 1, 0));
+    sel = Math.min(Math.max(sel, 0), Math.max(spots.length - 1, 0));
     render();
   }
 
@@ -87,16 +88,19 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
       ...groups.map((key) => {
         const members = spots.map((_, i) => i).filter((i) => rectKey(i) === key);
         const first = members[0];
-        const fixed = members.includes(0);
-        const head = h('div', { class: `mg-item${key === selKey ? ' on' : ''}` },
+        const head = h('div', { class: `mg-item${key === selKey && !single ? ' on' : ''}` },
           h('span', { class: 'mg-dot', style: `background:${groupColor(first)}` }),
-          h('span', { class: 'mg-name' }, `${key < 100 ? `사각형 ${key}` : `지점 ${first + 1}`}${fixed ? ' (기준, 고정)' : ''}`),
-          !fixed ? h('button', { type: 'button', class: 'btn small', onclick: (e: Event) => { e.stopPropagation(); turn(first); } }, '90° 회전') : null,
+          h('span', { class: 'mg-name' }, `${key < 100 ? `사각형 ${key} (함께)` : `지점 ${first + 1}`}`),
+          h('button', { type: 'button', class: 'btn small', onclick: (e: Event) => { e.stopPropagation(); turn(first, false); } }, '90° 회전'),
         );
-        head.addEventListener('click', () => { sel = first; render(); });
-        const rows = members.map((i) => {
+        head.addEventListener('click', () => { sel = first; single = false; render(); });
+        const rows = members.length < 2 ? [] : members.map((i) => {
           const r = cands.find((c) => c.id === spots[i].id)!;
-          return h('div', { class: 'mg-item mg-sub' }, pick(r), h('span', { class: 'mg-name' }, `${labelOf(i)} · ${(r.name ?? '').replace(/ 사각형\d+$/, '')}`));
+          const row = h('div', { class: `mg-item mg-sub${single && i === sel ? ' on' : ''}` }, pick(r),
+            h('span', { class: 'mg-name' }, `${labelOf(i)} 한 장만 · ${(r.name ?? '').replace(/ 사각형\d+$/, '').replace(/^360 /, '')}`),
+            h('button', { type: 'button', class: 'btn small', onclick: (e: Event) => { e.stopPropagation(); turn(i, true); } }, '90°'));
+          row.addEventListener('click', (e) => { if ((e.target as Element).tagName !== 'INPUT') { sel = i; single = true; render(); } });
+          return row;
         });
         return h('div', { class: 'mg-group' }, head, ...rows);
       }),
@@ -133,7 +137,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     const selKey = spots[sel] ? rectKey(sel) : null;
     // photos: one per rectangle (its first spot), the chosen rectangle on top and opaque
     const firsts = [...new Set(spots.map((_, i) => rectKey(i)))].map((key) => spots.findIndex((_, i) => rectKey(i) === key));
-    const order = [...firsts.filter((i) => rectKey(i) !== selKey), ...firsts.filter((i) => rectKey(i) === selKey)];
+    const order = [...firsts.filter((i) => rectKey(i) !== selKey), single ? sel : firsts.find((i) => rectKey(i) === selKey)!].filter((i) => i !== undefined && i >= 0);
     for (const i of order) {
       const s = spots[i];
       if (!photos.has(s.id)) {
@@ -147,11 +151,11 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
       const k = ((s.k % 4) + 4) % 4;
       const [cs, sn] = [[1, 0], [0, 1], [-1, 0], [0, -1]][k];
       svg.append(svgEl('image', { href: ph.url, x: ph.x0, y: ph.z0, width: ph.w, height: ph.h, preserveAspectRatio: 'none',
-        transform: `matrix(${cs} ${sn} ${-sn} ${cs} ${s.dx} ${s.dz})`, opacity: rectKey(i) === selKey ? 0.95 : 0.3, 'pointer-events': 'none' }));
+        transform: `matrix(${cs} ${sn} ${-sn} ${cs} ${s.dx} ${s.dz})`, opacity: (single ? i === sel : rectKey(i) === selKey) ? 0.95 : 0.3, 'pointer-events': 'none' }));
     }
     P.forEach((p, i) => {
       const c = groupColor(i);
-      const on = rectKey(i) === selKey;
+      const on = single ? i === sel : rectKey(i) === selKey;
       svg.append(svgEl('polygon', { points: p.poly.map((q) => q.join(',')).join(' '), fill: c, 'fill-opacity': on ? 0.08 : 0.04, stroke: c, 'stroke-width': sw * (on ? 2.5 : 1.2), 'data-i': i }));
     });
     P.forEach((p, i) => {
@@ -173,27 +177,23 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     return r === null ? [i] : spots.map((s, j) => (rectOf(s) === r ? j : -1)).filter((j) => j >= 0);
   };
 
-  function turn(i: number) {
+  /** What a drag/turn moves: the chosen photo alone, or every photo of its rectangle. */
+  const moving = () => (single ? [sel] : groupOf(sel));
+
+  function turn(i: number, one = single) {
     edits++;
-    const grp = groupOf(i);
-    if (grp.includes(0)) {
-      // spot 1 stays the fixed reference: turn the selected spot alone
-      const s = spots[i];
-      s.k = (s.k + 1) % 4;
-      Object.assign(s, autoShift(spots.filter((_, j) => j !== i), s));
-    } else {
-      // turn the whole rectangle by 90 deg around the selected spot's camera
-      const c = placed(spots[i]).cam;
-      for (const j of grp) {
-        const s = spots[j];
-        const rx = s.dx - c[0];
-        const rz = s.dz - c[2];
-        s.k = (s.k + 1) % 4;
-        s.dx = -rz + c[0];
-        s.dz = rx + c[2];
-      }
-    }
     sel = i;
+    single = one;
+    // 90 deg around the chosen photo's camera: it stays in place, nothing jumps
+    const c = placed(spots[i]).cam;
+    for (const j of moving()) {
+      const s = spots[j];
+      const rx = s.dx - c[0];
+      const rz = s.dz - c[2];
+      s.k = (s.k + 1) % 4;
+      s.dx = -rz + c[0];
+      s.dz = rx + c[2];
+    }
     render();
   }
 
@@ -255,7 +255,6 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     const hit = (e.target as Element).getAttribute?.('data-i');
     if (hit) sel = +hit;
     if (!spots[sel]) return;
-    if (sel === 0) { render(); return; } // spot 1 = fixed reference
     const [x, z] = toPlan(e);
     drag = { x, z, dx: spots[sel].dx, dz: spots[sel].dz, start: spots.map((s) => [s.dx, s.dz]) };
     edits++;
@@ -267,8 +266,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     const [x, z] = toPlan(e);
     const mx = Math.round((x - drag.x) / 0.05) * 0.05;
     const mz = Math.round((z - drag.z) / 0.05) * 0.05;
-    const grp = groupOf(sel).filter((j) => j !== 0 || sel === 0);
-    for (const j of grp.includes(0) ? [sel] : grp) {
+    for (const j of moving()) {
       spots[j].dx = drag.start[j][0] + mx;
       spots[j].dz = drag.start[j][1] + mz;
     }
@@ -277,14 +275,13 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   const end = () => {
     if (!drag) return;
     drag = null;
-    if (sel === 0) return;
     const s = spots[sel];
-    const grp = groupOf(sel);
-    const moving = grp.includes(0) ? [sel] : grp;
-    const snapped = autoShift(spots.filter((_, j) => !moving.includes(j)), s);
+    const mv = moving();
+    if (mv.length === spots.length) return render();
+    const snapped = autoShift(spots.filter((_, j) => !mv.includes(j)), s);
     const ox = snapped.dx - s.dx;
     const oz = snapped.dz - s.dz;
-    if (Math.hypot(ox, oz) < 0.3) for (const j of moving) Object.assign(spots[j], { dx: spots[j].dx + ox, dz: spots[j].dz + oz });
+    if (Math.hypot(ox, oz) < 0.3) for (const j of mv) Object.assign(spots[j], { dx: spots[j].dx + ox, dz: spots[j].dz + oz });
     render();
   };
   svg.addEventListener('pointerup', end);
