@@ -246,6 +246,8 @@ Cutlines:
 
 - 12/21 U3 lounge test (4 spots, shape free, import_360 --shape): per-spot HorizonNet poor in this open space with mixed exposed/flat ceilings: main-room spot 6.5 x 14.5 vs 9.6 x 18.4; corridor spots 2.7 / 1.8 m wide vs 2.0. Camera headings not kept (44, -3, 6, -37 deg) -> 90-deg turn guess ambiguous; auto merge not U-like even after squaring spot outlines (added). Multi-pano shell: one photo per wall, one photo for floor/ceiling in convex rooms (no seams through furniture). Q1 on Colab 17/35 when disconnected (resumable).
 
+- 12/21 U3 photo-based spot alignment (user: judge from the photos, no capture rules): worker/pipelines/spot_align.py = each pano -> top-down metric floor + ceiling images (tripod height, layout ceiling) -> per quarter turn masked NCC over all shifts (FFT) -> turn + shift; trusted only if score >= 0.45 and margin over 2nd turn >= 1.25 (SIFT tried first: too few matches). Runs as room_layout job with params.mode=spot_align (jobs.type check allows 3 types; no SQL change). Merge UI asks it on open/auto, confident spots use the photo pose, others wall voting. Tests: meeting room 1<->2 ok (= wall result within 10 cm), lounge 1<->2 ok (exposed-ceiling strip + ACs coincide in overlay); corridor spots (plain white) not decided -> wall voting/manual; wrong pairs all rejected by the thresholds.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.

@@ -2,7 +2,8 @@
 // and turn it by 90 degrees (manual merge = safety net when auto alignment fails). Saves a new room.
 import { h } from '../shared/dom';
 import { createRoom, type RoomRow } from '../api/rooms';
-import { autoAlign, autoShift, mergeSpots, placed, type Spot } from './merge';
+import { createJob, waitForJob } from '../api/client';
+import { autoAlign, autoShift, mergeSpots, placed, type KnownPose, type Spot } from './merge';
 import type { Vec2 } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -47,7 +48,9 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     const keep = new Map(spots.map((s) => [s.id, s]));
     spots = cands.filter((r) => chosen.has(r.id)).reverse() // oldest (spot 1) first
       .map((r) => keep.get(r.id) ?? { id: r.id, name: r.name ?? '지점', room: r.room, k: 0, dx: 0, dz: 0 });
+    const fresh = spots.some((s) => !keep.has(s.id));
     if (spots.length && !spots.some((s, i) => i > 0 && (s.k || s.dx || s.dz))) spots = autoAlign(spots);
+    if (fresh && spots.length > 1 && started) void autoFromPhotos();
     sel = Math.min(Math.max(sel, 1), Math.max(spots.length - 1, 0));
     render();
   }
@@ -106,7 +109,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     if (merged.length) svg.append(svgEl('polygon', { points: merged.map((q) => q.join(',')).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': sw, 'stroke-dasharray': `${sw * 6} ${sw * 4}` }));
     const xs = merged.map((q) => q[0]);
     const zs = merged.map((q) => q[1]);
-    status.textContent = merged.length ? `합친 모양: 꼭짓점 ${merged.length}개, 전체 ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m (흰 점선)` : '';
+    status.textContent = (merged.length ? `합친 모양: 꼭짓점 ${merged.length}개, 전체 ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m (흰 점선)` : '') + (photoNote ? ` · ${photoNote}` : '');
   }
 
   function turn(i: number) {
@@ -118,10 +121,38 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     render();
   }
 
-  autoBtn.onclick = () => {
-    spots = autoAlign(spots.map((s) => ({ ...s, k: 0, dx: 0, dz: 0 })));
+  // auto: ask the room worker to match the spots' floor/ceiling photos; confident spots take that pose,
+  // the rest fall back to wall matching (works without the worker too)
+  let photoNote = '';
+  let started = false;
+  async function autoFromPhotos() {
+    if (spots.length < 2) return;
+    autoBtn.disabled = true;
+    const base = spots.map((s) => ({ ...s, k: 0, dx: 0, dz: 0 }));
+    spots = autoAlign(base);
+    photoNote = '사진 비교 중… (방 워커)';
     render();
-  };
+    try {
+      const job = await createJob('room_layout', { mode: 'spot_align', room_ids: base.map((s) => s.id) });
+      const done = await waitForJob(job.id, () => {}, 2000, 90_000);
+      if (done.status !== 'done') throw new Error(done.error ?? done.status);
+      const poses = ((done.result as { poses?: (KnownPose & { room_id: string; ok: boolean })[] })?.poses ?? []);
+      const known = base.map((s) => {
+        const p = poses.find((q) => q.room_id === s.id);
+        return p && p.ok ? { k: p.k, dx: p.dx, dz: p.dz } : null;
+      });
+      const n = known.slice(1).filter(Boolean).length;
+      spots = autoAlign(base, known);
+      photoNote = `사진으로 맞춘 지점 ${n}/${base.length - 1}개${n < base.length - 1 ? ' · 나머지는 벽 모양으로 맞춤 (확인 필요)' : ''}`;
+    } catch (e) {
+      photoNote = `사진 비교 실패 → 벽 모양으로 맞춤 (방 워커가 켜져 있는지 확인)`;
+      console.warn('spot_align', e);
+    } finally {
+      autoBtn.disabled = false;
+      render();
+    }
+  }
+  autoBtn.onclick = autoFromPhotos;
 
   // drag the selected spot; on release snap onto nearby walls of the other spots
   let drag: { x: number; z: number; dx: number; dz: number } | null = null;
@@ -173,4 +204,6 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   };
 
   rebuild();
+  started = true;
+  void autoFromPhotos();
 }

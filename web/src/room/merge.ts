@@ -168,14 +168,22 @@ export function autoShift(fixed: Spot[], b: Spot): { dx: number; dz: number; sco
 }
 
 /** Rotation guess + shift for every spot relative to the first one. */
-export function autoAlign(spots: Spot[]): Spot[] {
+/** Pose of a spot found from the photos (worker spot_align: floor/ceiling correlation). */
+export type KnownPose = { k: number; dx: number; dz: number };
+
+/** Spot 1 fixed; spots with a photo-based pose keep it, the others get heading turns + wall voting. */
+export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot[] {
   const out: Spot[] = [{ ...spots[0], k: 0, dx: 0, dz: 0 }];
-  for (const s of spots.slice(1)) {
+  const rest = spots.slice(1).map((s, i) => ({ s, p: known[i + 1] ?? null }));
+  for (const { s, p } of rest) if (p) out.push({ ...s, ...p });
+  for (const { s, p } of rest) {
+    if (p) continue;
     const k = guessTurns(spots[0].room, s.room);
     const { dx, dz } = autoShift(out, { ...s, k });
     out.push({ ...s, k, dx, dz });
   }
-  return out;
+  const order = new Map(spots.map((s, i) => [s.id, i]));
+  return out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 }
 
 export function pointInPoly(x: number, z: number, poly: Vec2[]): boolean {

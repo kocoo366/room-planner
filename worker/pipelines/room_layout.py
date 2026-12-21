@@ -160,6 +160,9 @@ def export_inputs(sb, job_id, dest='/content/drive/MyDrive/room-planner/captures
 
 
 def handle(sb, job):
+    if (job.get('params') or {}).get('mode') == 'spot_align':  # stage 3; jobs.type check allows only 3 types
+        from pipelines import spot_align
+        return spot_align.handle(sb, job)
     t0 = time.time()
     jid = job['id']
     params = job.get('params') or {}
