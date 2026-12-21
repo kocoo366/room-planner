@@ -50,6 +50,15 @@ Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-
    - Never upload photos showing people: check first, and mark them skipped in imported.json.
 3. The local room worker must be running; rooms appear in the app within seconds.
 
+## 360 camera control (furniture photo from the laptop, SDK, PC)
+- SDK (Camera SDK 2.2.4, X4 Air supported) unzipped OUTSIDE the repo: C:\dev\_ext\insta360-sdk\camera\... (never commit it).
+- Desktop SDK = USB only (no Wi-Fi). On plugging in, pick "Android" on the camera's USB prompt (not "file transfer").
+  In file-transfer mode the SDK sees the camera but libusb cannot open it (LIBUSB_ERROR_NOT_SUPPORTED).
+- Check: `.venv\Scripts\python.exe scripts\furniture_shot.py --probe` -> "Succeed to open camera".
+- Shoot: `.venv\Scripts\python.exe scripts\furniture_shot.py` -> front lens only, one photo, downloaded to captures/furniture/,
+  lenses back to both. Then 가구 등록 -> 갤러리에서 선택.
+- Room 360 import still needs "file transfer" mode (import_360.py reads the DCIM drive).
+
 ## Depth check (MoGe-2, Colab T4)
 `scripts/depth_batch.ipynb`: re-measures rooms named `360 12-21...` with `worker/pipelines/depth_check.py` and prints HorizonNet vs + depth. The database is unchanged unless `--update` is given. MoGe-2 weights are CC BY-NC-SA 4.0 (non-commercial): downloaded at run time, never committed. On this PC the model needs about 3 GB of free RAM and takes about 3 min per photo on CPU.
 
