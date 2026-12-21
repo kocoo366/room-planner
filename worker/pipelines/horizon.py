@@ -116,7 +116,7 @@ def manhattan_angle(y_bon_ceil_rad):
     return float(np.arctan2((w * np.sin(4 * a)).sum(), (w * np.cos(4 * a)).sum()) / 4)
 
 
-def infer(pano_bgr, force_cuboid=True):
+def infer(pano_bgr, force_cuboid=True, return_boundary=False):
     """Returns (cor_id, z0, z1, kind, align). kind = 'cuboid' | 'general'.
     HorizonNet's post-processing assumes Manhattan-aligned panos (walls along x/y, cf. its preprocess.py);
     our panos start at the first shot -> rotate (roll) the pano so walls align, infer, and return corners in
@@ -126,6 +126,7 @@ def infer(pano_bgr, force_cuboid=True):
     H, W = 512, 1024
     rgb = cv2.cvtColor(cv2.resize(pano_bgr, (W, H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
     y_bon, _ = _run(rgb)
+    ceil_lat = -y_bon[0].copy()  # ceiling-wall boundary, rad above the horizon, per column of the original pano
     theta = manhattan_angle(y_bon[0])
     shift = int(round(-theta / (2 * np.pi) * W))  # np.roll by +k moves content to u + k*2pi/W
     y_bon, y_cor = _run(np.roll(rgb, shift, axis=1))
@@ -156,4 +157,5 @@ def infer(pano_bgr, force_cuboid=True):
     cor_id[:, 0] /= W
     cor_id[:, 1] /= H
     cor_id[:, 0] = (cor_id[:, 0] - shift / W) % 1.0  # back to the original pano frame
-    return cor_id, float(z0), float(z1), kind, shift / W * 2 * np.pi
+    out = (cor_id, float(z0), float(z1), kind, shift / W * 2 * np.pi)
+    return out + (ceil_lat,) if return_boundary else out

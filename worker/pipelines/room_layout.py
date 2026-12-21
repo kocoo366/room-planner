@@ -63,7 +63,60 @@ def fix_corner_order(pts):
     return pts
 
 
-def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None):
+def _ray_depths(poly, dirs):
+    """Distance from the origin along each unit direction to the first polygon wall (inf if none)."""
+    P = np.asarray(poly, float)
+    A, B = P, np.roll(P, -1, axis=0)
+    E = B - A  # (m, 2)
+    dx, dz = dirs[:, 0:1], dirs[:, 1:2]  # (k, 1)
+    den = dx * E[None, :, 1] - dz * E[None, :, 0]  # cross(d, e)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        t = (A[None, :, 0] * E[None, :, 1] - A[None, :, 1] * E[None, :, 0]) / den  # along the ray
+        u = (A[None, :, 0] * dz - A[None, :, 1] * dx) / den  # along the edge
+    ok = (np.abs(den) > 1e-9) & (t > 1e-6) & (u >= -1e-6) & (u <= 1 + 1e-6)
+    return np.where(ok, t, np.inf).min(axis=1)
+
+
+def _fit_error(poly, bdirs, bdist):
+    t = _ray_depths(poly, bdirs)
+    return float(np.mean(np.minimum(np.abs(np.log(np.maximum(t, 1e-3) / bdist)), 0.5)))
+
+
+def prune_false_corners(pts, bdirs, bdist, gain=0.004):
+    """HorizonNet's general layout can add corners that are not in its own ceiling boundary (12/21 lounge
+    spot 2: a 2.3 m notch in a flat wall). Remove runs of 1-3 corners, closing the gap with one right-angle
+    corner (or none if the neighbours line up), whenever the polygon then follows the boundary better."""
+    from shapely.geometry import Point, Polygon
+    pts = [tuple(p) for p in pts]
+    err = _fit_error(pts, bdirs, bdist)
+    while len(pts) > 4:
+        best = None
+        n = len(pts)
+        for i in range(n):
+            for L in (1, 2, 3):
+                if n - L < 3:
+                    continue
+                a, b = pts[(i - 1) % n], pts[(i + L) % n]
+                keep = [pts[(i + L + j) % n] for j in range(n - L)]  # starts at b, ends at a
+                opts = [keep] if _axis(a, b) else [keep + [(a[0], b[1])], keep + [(b[0], a[1])]]
+                for q in opts:
+                    if len(q) < 4:
+                        continue
+                    poly = Polygon(q)
+                    if not poly.is_valid or not poly.contains(Point(0, 0)):
+                        continue
+                    if not all(_axis(q[k], q[(k + 1) % len(q)]) for k in range(len(q))):
+                        continue
+                    e = _fit_error(q, bdirs, bdist)
+                    if e < err - gain and (best is None or e < best[0]):
+                        best = (e, q)
+        if best is None:
+            break
+        err, pts = best
+    return pts
+
+
+def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None, ceil_lat=None):
     """HorizonNet corners -> room dict (without texture path). Uses ceiling corners (HorizonNet derives
     the layout shape from the ceiling boundary; floor only fixes z1). align (rad): plan rotation that makes
     the walls axis-aligned (from horizon.infer); the pano's centre direction follows (texture.pano_forward)."""
@@ -83,6 +136,13 @@ def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None):
     ca, sa = math.cos(align), math.sin(align)  # u += align rotates plan points CCW in (x, z) math axes
     pts = [(x * ca - z * sa, x * sa + z * ca) for x, z in pts]
     pts = fix_corner_order(pts)
+    if ceil_lat is not None and len(pts) > 4:
+        W = len(ceil_lat)
+        blon = (np.arange(W) + 0.5) / W * 2 * np.pi - np.pi
+        bd = z0 / np.tan(np.maximum(ceil_lat, 0.02)) / floor_cam * m
+        dirs = np.stack([np.sin(blon), -np.cos(blon)], 1) @ np.array([[ca, sa], [-sa, ca]])
+        ok = (ceil_lat > 0.02) & (bd < 30)
+        pts = prune_false_corners(pts, dirs[ok], bd[ok])
     # wall 0 = wall crossing lon 0 (first shot): start at the last corner with lon <= 0
     neg = [i for i, l in enumerate(lons) if l <= 0]
     i0 = neg[-1] if neg else len(pts) - 1
@@ -139,8 +199,8 @@ def make_pano(images_up, images_down=None, pano=None, log=print, meta=None):
 
 def process(pano, camera_height_m, stitch_info=None, shape='rect', camera_sigma=None):
     """shape 'rect' -> 4-corner cuboid fit; 'free' (L/U-shaped rooms) -> general layout (cuboid fallback)."""
-    cor_id, z0, z1, kind, align = horizon.infer(pano, force_cuboid=shape != 'free')
-    room = build_room(cor_id, z0, z1, camera_height_m, align, camera_sigma)
+    cor_id, z0, z1, kind, align, ceil_lat = horizon.infer(pano, force_cuboid=shape != 'free', return_boundary=True)
+    room = build_room(cor_id, z0, z1, camera_height_m, align, camera_sigma, ceil_lat if kind == 'general' else None)
     if stitch_info and stitch_info.get('down_aligned') is False:  # up/down rows not joined -> scale unreliable
         room['scale']['confidence'] = 'low'
         room['capture_warning'] = 'rows_not_overlapping'
