@@ -119,6 +119,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
 
   function turn(i: number) {
     const s = spots[i];
+    edits++;
     s.k = (s.k + 1) % 4;
     const fixed = spots.filter((_, j) => j !== i);
     Object.assign(s, autoShift(fixed, s));
@@ -130,9 +131,13 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   // the rest fall back to wall matching (works without the worker too)
   let photoNote = '';
   let started = false;
+  let edits = 0; // bumped by every manual drag/turn: a late photo result must not overwrite them
+  let runId = 0;
   async function autoFromPhotos() {
     if (spots.length < 2) return;
     autoBtn.disabled = true;
+    const my = ++runId;
+    const edits0 = edits;
     const base = spots.map((s) => ({ ...s, k: 0, dx: 0, dz: 0 }));
     spots = autoAlign(base);
     photoNote = '사진 비교 중… (방 워커)';
@@ -147,6 +152,15 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
         return p && p.ok ? { k: p.k, dx: p.dx, dz: p.dz } : null;
       });
       const n = known.slice(1).filter(Boolean).length;
+      if (my !== runId) return; // a newer run (other spots chosen) is under way
+      if (edits !== edits0) {
+        photoNote = '손으로 옮긴 위치를 유지했어요 (사진 맞춤 결과는 적용 안 함)';
+        return;
+      }
+      if (!n) {
+        photoNote = '사진으로 확실히 맞춘 지점 없음 · 벽 모양으로 맞춤 (확인 필요)';
+        return; // keep the wall placement already shown: no second jump
+      }
       spots = autoAlign(base, known);
       photoNote = `사진으로 맞춘 지점 ${n}/${base.length - 1}개${n < base.length - 1 ? ' · 나머지는 벽 모양으로 맞춤 (확인 필요)' : ''}`;
     } catch (e) {
@@ -173,6 +187,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     if (sel < 1 || !spots[sel]) return;
     const [x, z] = toPlan(e);
     drag = { x, z, dx: spots[sel].dx, dz: spots[sel].dz };
+    edits++;
     svg.setPointerCapture(e.pointerId);
     render();
   });
@@ -188,7 +203,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     drag = null;
     const s = spots[sel];
     const snapped = autoShift(spots.filter((_, j) => j !== sel), s);
-    if (Math.hypot(snapped.dx - s.dx, snapped.dz - s.dz) < 0.5) Object.assign(s, { dx: snapped.dx, dz: snapped.dz });
+    if (Math.hypot(snapped.dx - s.dx, snapped.dz - s.dz) < 0.3) Object.assign(s, { dx: snapped.dx, dz: snapped.dz });
     render();
   };
   svg.addEventListener('pointerup', end);
