@@ -197,6 +197,25 @@ export function autoShift(fixed: Spot[], b: Spot): { dx: number; dz: number; sco
 }
 
 /** Rotation guess + shift for every spot relative to the first one. */
+/** Intersection over union of two polygons, rasterised on a 10 cm grid. */
+export function overlapRatio(a: Vec2[], b: Vec2[], cell = 0.1): number {
+  const all = [...a, ...b];
+  const x0 = Math.min(...all.map((p) => p[0]));
+  const z0 = Math.min(...all.map((p) => p[1]));
+  const x1 = Math.max(...all.map((p) => p[0]));
+  const z1 = Math.max(...all.map((p) => p[1]));
+  let inter = 0;
+  let uni = 0;
+  for (let x = x0 + cell / 2; x < x1; x += cell)
+    for (let z = z0 + cell / 2; z < z1; z += cell) {
+      const ia = pointInPoly(x, z, a);
+      const ib = pointInPoly(x, z, b);
+      if (ia && ib) inter++;
+      if (ia || ib) uni++;
+    }
+  return uni ? inter / uni : 0;
+}
+
 /** Rectangle number of a spot shot rectangle by rectangle (worker copies import_360 group to capture_group). */
 export function rectOf(s: Spot): number | null {
   const g = (s.room as { capture_group?: { rect?: number } }).capture_group;
@@ -225,11 +244,16 @@ export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot
     const pool = ready.length ? ready : todo;
     pool.forEach((s) => {
       const i = todo.indexOf(s);
-      const ref = partners(s).length ? partners(s) : out;
+      const ps = partners(s);
+      const ref = ps.length ? ps : out;
       const g = guessTurns(spots[0].room, s.room);
       for (let k = 0; k < 4; k++) {
         const r = autoShift(ref, { ...s, k });
-        const score = r.score + (k === g ? 0.01 : 0);
+        // same rectangle: both photos saw the same box -> pick the turn whose outlines overlap most
+        // (wall voting alone mixes up turns when the two photos measured somewhat different sizes)
+        const score = ps.length
+          ? overlapRatio(placed({ ...s, k, dx: r.dx, dz: r.dz }).poly, placed(ps[0]).poly) * 100 + r.score * 0.01
+          : r.score + (k === g ? 0.01 : 0);
         if (!best || score > best.score) best = { i, k, dx: r.dx, dz: r.dz, score };
       }
     });

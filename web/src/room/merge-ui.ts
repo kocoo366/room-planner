@@ -3,7 +3,7 @@
 import { h } from '../shared/dom';
 import { createRoom, type RoomRow } from '../api/rooms';
 import { createJob, waitForJob } from '../api/client';
-import { autoAlign, autoShift, mergeSpots, placed, type KnownPose, type Spot } from './merge';
+import { autoAlign, autoShift, mergeSpots, placed, rectOf, type KnownPose, type Spot } from './merge';
 import type { Vec2 } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -117,12 +117,32 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     status.textContent = (merged.length ? `합친 모양: 꼭짓점 ${merged.length}개, 전체 ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m (흰 점선)` : '') + (photoNote ? ` · ${photoNote}` : '');
   }
 
+  /** Spots moved together with spot i: the photos of the same rectangle (import_360 --per-rect). */
+  const groupOf = (i: number) => {
+    const r = rectOf(spots[i]);
+    return r === null ? [i] : spots.map((s, j) => (rectOf(s) === r ? j : -1)).filter((j) => j >= 0);
+  };
+
   function turn(i: number) {
-    const s = spots[i];
     edits++;
-    s.k = (s.k + 1) % 4;
-    const fixed = spots.filter((_, j) => j !== i);
-    Object.assign(s, autoShift(fixed, s));
+    const grp = groupOf(i);
+    if (grp.includes(0)) {
+      // spot 1 stays the fixed reference: turn the selected spot alone
+      const s = spots[i];
+      s.k = (s.k + 1) % 4;
+      Object.assign(s, autoShift(spots.filter((_, j) => j !== i), s));
+    } else {
+      // turn the whole rectangle by 90 deg around the selected spot's camera
+      const c = placed(spots[i]).cam;
+      for (const j of grp) {
+        const s = spots[j];
+        const rx = s.dx - c[0];
+        const rz = s.dz - c[2];
+        s.k = (s.k + 1) % 4;
+        s.dx = -rz + c[0];
+        s.dz = rx + c[2];
+      }
+    }
     sel = i;
     render();
   }
@@ -174,7 +194,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   autoBtn.onclick = autoFromPhotos;
 
   // drag the selected spot; on release snap onto nearby walls of the other spots
-  let drag: { x: number; z: number; dx: number; dz: number } | null = null;
+  let drag: { x: number; z: number; dx: number; dz: number; start: number[][] } | null = null;
   const toPlan = (e: PointerEvent) => {
     const m = svg.getScreenCTM();
     if (!m) return [0, 0];
@@ -186,7 +206,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     if (hit && +hit > 0) sel = +hit;
     if (sel < 1 || !spots[sel]) return;
     const [x, z] = toPlan(e);
-    drag = { x, z, dx: spots[sel].dx, dz: spots[sel].dz };
+    drag = { x, z, dx: spots[sel].dx, dz: spots[sel].dz, start: spots.map((s) => [s.dx, s.dz]) };
     edits++;
     svg.setPointerCapture(e.pointerId);
     render();
@@ -194,16 +214,25 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   svg.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const [x, z] = toPlan(e);
-    spots[sel].dx = Math.round((drag.dx + x - drag.x) / 0.05) * 0.05;
-    spots[sel].dz = Math.round((drag.dz + z - drag.z) / 0.05) * 0.05;
+    const mx = Math.round((x - drag.x) / 0.05) * 0.05;
+    const mz = Math.round((z - drag.z) / 0.05) * 0.05;
+    const grp = groupOf(sel).filter((j) => j !== 0 || sel === 0);
+    for (const j of grp.includes(0) ? [sel] : grp) {
+      spots[j].dx = drag.start[j][0] + mx;
+      spots[j].dz = drag.start[j][1] + mz;
+    }
     render();
   });
   const end = () => {
     if (!drag) return;
     drag = null;
     const s = spots[sel];
-    const snapped = autoShift(spots.filter((_, j) => j !== sel), s);
-    if (Math.hypot(snapped.dx - s.dx, snapped.dz - s.dz) < 0.3) Object.assign(s, { dx: snapped.dx, dz: snapped.dz });
+    const grp = groupOf(sel);
+    const moving = grp.includes(0) ? [sel] : grp;
+    const snapped = autoShift(spots.filter((_, j) => !moving.includes(j)), s);
+    const ox = snapped.dx - s.dx;
+    const oz = snapped.dz - s.dz;
+    if (Math.hypot(ox, oz) < 0.3) for (const j of moving) Object.assign(spots[j], { dx: spots[j].dx + ox, dz: spots[j].dz + oz });
     render();
   };
   svg.addEventListener('pointerup', end);
