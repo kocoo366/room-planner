@@ -240,6 +240,8 @@ Cutlines:
 
 - 12/18 UI restyle (user request, outside plan; CSS-only, low risk before freeze): dark Apple-like look via apple-design skill principles. style.css rewritten with tokens (iOS dark surfaces #000/#1c1c1e/#2c2c2e, systemBlue #0a84ff, green/orange/red/yellow), system font + negative tracking on large text, segmented tab control, 44 px buttons with press feedback (scale 0.97), filled inputs with focus ring, grouped cards, no backdrop blur (weak GPU), reduced-motion/contrast media queries; 3D viewer/plan colours aligned. Gotcha: SVG plan is in metres -> inherited px letter-spacing/stroke widths explode -> reset on .plan. Checked with headless Chrome screenshots of all 4 tabs.
 
+- 12/21 (U0/U1) DONE: local room worker on this PC (CPU, ~5 s per 360 room; ping roundtrip ok); scripts/import_360.py ("plug in and done": DCIM drive auto-detect, time grouping 10 min, originals -> captures/360/<tag>/, 4096 px upload, room_layout job with tripod_height_m). X4 Air DCIM layout: DCIM/Camera01/IMG_YYYYMMDD_HHMMSS_00_NNN.{jpg|insp} (~13 MB, 2:1). First 360 test, meeting room 4.2x3.6 (ceiling 2.7), tripod 1.4 m, 3 spots: mean wall error 3.0 / 1.8 / 1.3 % (max 4.7 %), ceiling +2.0 / +3.7 / +0.3 % vs tablet 4.8-14 %. A desk test shot with a person (002) was skipped (privacy). Next: U3 multi-spot merge (these 3 spots = known-answer test), Q1 running on Colab.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
