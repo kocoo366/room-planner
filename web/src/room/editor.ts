@@ -369,6 +369,9 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     const pp = room ? loadPanoViews(room, outputUrl) : null;
     pp?.then((v) => {
       if (current !== row) return;
+      // merged room: photos from several spots do not line up from outside -> plain walls here
+      // (the layout tab shows each spot's photo from inside)
+      if (v.length > 1) return;
       panoViews = v;
       panoBtn.style.display = '';
       update3d();

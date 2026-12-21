@@ -160,12 +160,16 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     camera.position.set(c[0], c[1], c[2]);
     controls.target.set(c[0] + f[0] * 0.05, c[1], c[2] + f[1] * 0.05);
     controls.update();
-    render();
+    rebuildShell();
   };
 
   function frameRoom(top = false) {
     if (!room) return;
-    if (inside) setInside(false);
+    if (inside) {
+      setInside(false);
+      spotIdx = -1;
+      if ((panoViews?.length ?? 0) > 1) rebuildShell();
+    }
     const { cx, cz, size } = roomCenter(room.room);
     controls.target.set(cx, 0, cz);
     if (top) camera.position.set(cx, size * 1.9, cz + 0.01);
@@ -357,7 +361,12 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
       scene.remove(shell);
       disposeGroup(shell);
     }
-    shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: panoOn ? panoViews : null }) : null;
+    // merged room (several photos): the spots' positions are only roughly right, so photos painted from
+    // outside overlap and smear. Show the photo only from inside, one spot's photo at a time (seen from its
+    // own capture point it is undistorted); outside = plain walls.
+    const multi = (panoViews?.length ?? 0) > 1;
+    const views = !panoOn || !panoViews ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : null;
+    shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
     if (shell) scene.add(shell);
     render();
   }
@@ -388,8 +397,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     loadPanoViews(r.room, outputUrl)?.then((v) => {
       if (room !== r) return;
       panoViews = v;
-      panoBtn.style.display = '';
+      panoBtn.style.display = v.length > 1 ? 'none' : '';
       insideBtn.style.display = '';
+      if (v.length > 1) insideBtn.title = '여러 장을 합친 방은 방 안에서 볼 때만 사진이 보여요';
       rebuildShell();
     }).catch(() => {});
     layouts = await listLayouts(r.id);
