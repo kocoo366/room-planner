@@ -4,7 +4,6 @@ import { newFolderId, uploadInputs } from '../api/upload';
 import { fileButton, h } from '../shared/dom';
 import { CATEGORIES, defaultDims, type Category, type Dims } from '../shared/furniture-defaults';
 import { shrinkPhoto, type Shrunk } from '../shared/image';
-import { takeCameraShot, useSystemCamera } from '../shared/camera-shot';
 
 export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => void): void {
   const status = h('div', { class: 'status' });
@@ -98,11 +97,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
   root.replaceChildren(
     h('h2', {}, '가구 등록'),
     h('ul', { class: 'guide' }, h('li', {}, '가구 전체가 정면에서 보이게 1장 찍으세요. 배경이 단순할수록 좋습니다.'), h('li', {}, '사람 얼굴이나 문서가 찍히지 않게 해 주세요.')),
-    h('div', { class: 'actions' },
-      useSystemCamera()
-        ? fileButton('📷 카메라로 찍기', { capture: true }, setPhoto)
-        : h('button', { type: 'button', class: 'btn', onclick: async () => { const f = await takeCameraShot(); if (f) setPhoto([f]); } }, '📷 카메라로 찍기'),
-      fileButton(useSystemCamera() ? '🖼 갤러리에서 선택' : '🖼 사진 파일 선택', {}, setPhoto)),
+    h('div', { class: 'actions' }, fileButton('📷 카메라로 찍기', { capture: true }, setPhoto), fileButton('🖼 갤러리에서 선택', {}, setPhoto)),
     preview,
     h('label', { class: 'field' }, '이름 ', nameInput),
     h('label', { class: 'field' }, '종류 ', catSelect),
