@@ -101,7 +101,7 @@ def group_rooms(items):
     return rooms
 
 
-def import_once(dcim, sb, tripod, dry, state, shape='rect'):
+def import_once(dcim, sb, tripod, dry, state, shape='rect', per_rect=0):
     jpgs, insp = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
     if insp and not jpgs:
@@ -124,7 +124,12 @@ def import_once(dcim, sb, tripod, dry, state, shape='rect'):
             name = os.path.basename(p)
             shutil.copy2(p, os.path.join(dst_dir, name))
             label = f"360 {t.strftime('%m-%d %H:%M')} 지점{k}/{len(room)}"
-            rec = {'room': tag, 'spot': k, 'spots': len(room), 'time': t.isoformat()}
+            group = {'room': tag, 'spot': k, 'spots': len(room)}
+            if per_rect:  # shot rectangle by rectangle, per_rect photos each (U room = 3 rectangles x 2)
+                r = (k - 1) // per_rect + 1
+                label += f" 사각형{r}"
+                group.update(rect=r, per_rect=per_rect)
+            rec = {**group, 'time': t.isoformat()}
             if dry:
                 print(f'  [dry-run] {label}: {name}')
             else:
@@ -136,7 +141,7 @@ def import_once(dcim, sb, tripod, dry, state, shape='rect'):
                 sb.storage.from_('inputs').upload(key, buf.tobytes(), {'content-type': 'image/jpeg'})
                 params = {'capture': 'pano', 'camera_height_m': tripod, 'tripod_height_m': tripod,
                           'room_shape': shape, 'name': label, 'source': 'import_360',
-                          'group': {'room': tag, 'spot': k, 'spots': len(room)}}
+                          'group': group}
                 job = sb.table('jobs').insert({'type': 'room_layout', 'params': params,
                                                'input_paths': [f'inputs/{key}']}).execute().data[0]
                 rec['job'] = job['id']
@@ -152,6 +157,7 @@ def main():
     ap.add_argument('--dcim', help='DCIM folder (default: auto-detect a camera drive)')
     ap.add_argument('--once', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--per-rect', type=int, default=0, help='photos per rectangle, shot in order (e.g. 2 for a U room shot as 3 rectangles)')
     ap.add_argument('--shape', choices=['rect', 'free'], default='rect', help='free = L/U-shaped or open spaces')
     ap.add_argument('--tripod', type=float, default=None, help='tripod height m (default TRIPOD_HEIGHT_M or 1.4)')
     a = ap.parse_args()
@@ -170,7 +176,7 @@ def main():
         for d in drives:
             if d not in seen:
                 print(f'camera found: {d}', flush=True)
-            n = import_once(d, sb, tripod, a.dry_run, state, a.shape)
+            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect)
             if n and not a.dry_run:
                 json.dump(state, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
                 print(f'  {n} photo(s) imported. Results appear in the app (방 편집) in about a minute.', flush=True)

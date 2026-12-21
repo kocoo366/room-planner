@@ -197,6 +197,14 @@ export function autoShift(fixed: Spot[], b: Spot): { dx: number; dz: number; sco
 }
 
 /** Rotation guess + shift for every spot relative to the first one. */
+/** Rectangle number of a spot shot rectangle by rectangle (worker copies import_360 group to capture_group). */
+export function rectOf(s: Spot): number | null {
+  const g = (s.room as { capture_group?: { rect?: number } }).capture_group;
+  if (g?.rect) return g.rect;
+  const m = /사각형(\d+)/.exec(s.name);
+  return m ? +m[1] : null;
+}
+
 /** Pose of a spot found from the photos (worker spot_align: floor/ceiling correlation). */
 export type KnownPose = { k: number; dx: number; dz: number };
 
@@ -210,10 +218,17 @@ export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot
   const todo = rest.filter((r) => !r.p).map((r) => r.s);
   while (todo.length) {
     let best: { i: number; k: number; dx: number; dz: number; score: number } | null = null;
-    todo.forEach((s, i) => {
+    // shot rectangle by rectangle (import_360 --per-rect): a spot whose partner in the same rectangle is
+    // placed is matched against that partner only (same 4 walls) and goes first
+    const partners = (s: Spot) => out.filter((o) => rectOf(o) !== null && rectOf(o) === rectOf(s));
+    const ready = todo.filter((s) => partners(s).length);
+    const pool = ready.length ? ready : todo;
+    pool.forEach((s) => {
+      const i = todo.indexOf(s);
+      const ref = partners(s).length ? partners(s) : out;
       const g = guessTurns(spots[0].room, s.room);
       for (let k = 0; k < 4; k++) {
-        const r = autoShift(out, { ...s, k });
+        const r = autoShift(ref, { ...s, k });
         const score = r.score + (k === g ? 0.01 : 0);
         if (!best || score > best.score) best = { i, k, dx: r.dx, dz: r.dz, score };
       }
@@ -237,21 +252,29 @@ export function pointInPoly(x: number, z: number, poly: Vec2[]): boolean {
 }
 
 /** Average wall coordinates that different spots measured for the same wall (within tol, same interior side). */
-function averageWalls(polys: Vec2[][], tol = 0.35): Vec2[][] {
+function averageWalls(polys: Vec2[][], cams: Vec2[] = [], tol = 0.35): Vec2[][] {
+  // depth error grows ~ distance^2 (far walls sit near the horizon) -> the nearer spot's measurement counts more
   const ws = polys.map(walls);
-  const groups: { vertical: boolean; n: number; cs: number[] }[] = [];
-  for (const W of ws)
+  const groups: { vertical: boolean; n: number; cs: number[]; w: number[] }[] = [];
+  const mean = (g: { cs: number[]; w: number[] }) => g.cs.reduce((a, c, i) => a + c * g.w[i], 0) / g.w.reduce((a, b) => a + b, 0);
+  ws.forEach((W, si) => {
     for (const w of W) {
-      const g = groups.find((q) => q.vertical === w.vertical && q.n === w.n && Math.abs(q.cs.reduce((a, b) => a + b, 0) / q.cs.length - w.c) < tol);
-      if (g) g.cs.push(w.c);
-      else groups.push({ vertical: w.vertical, n: w.n, cs: [w.c] });
+      const cam = cams[si];
+      const d = cam ? Math.abs(w.c - (w.vertical ? cam[0] : cam[1])) : 1;
+      const wt = 1 / Math.max(d, 1) ** 2;
+      const g = groups.find((q) => q.vertical === w.vertical && q.n === w.n && Math.abs(mean(q) - w.c) < tol);
+      if (g) {
+        g.cs.push(w.c);
+        g.w.push(wt);
+      } else groups.push({ vertical: w.vertical, n: w.n, cs: [w.c], w: [wt] });
     }
+  });
   const snap = (v: number, vertical: boolean) => {
     let best: number | null = null;
     let bd = tol;
     for (const g of groups) {
       if (g.vertical !== vertical || g.cs.length < 2) continue;
-      const m = g.cs.reduce((a, b) => a + b, 0) / g.cs.length;
+      const m = mean(g);
       if (Math.abs(m - v) < bd) {
         bd = Math.abs(m - v);
         best = m;
@@ -330,7 +353,7 @@ export function unionPolygon(polys: Vec2[][], cell = 0.05): Vec2[] {
 /** Merge aligned spots into one room. The first spot stays the representative pano (texture.panorama_path). */
 export function mergeSpots(spots: Spot[]): RoomJson {
   const P = spots.map(placed);
-  const polys = averageWalls(P.map((p) => p.poly));
+  const polys = averageWalls(P.map((p) => p.poly), P.map((p) => [p.cam[0], p.cam[2]] as Vec2));
   let poly = unionPolygon(polys);
   const mx = Math.min(...poly.map((p) => p[0]));
   const mz = Math.min(...poly.map((p) => p[1]));
