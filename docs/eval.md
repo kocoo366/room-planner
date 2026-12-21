@@ -58,8 +58,28 @@ Wall error = |measured - tape| / tape, mean and max over all walls.
 - HorizonNet alone:
   - Arms: width 2.5 / 1.8 m (+25 % / -10 %).
   - Main room: 5.2 x 11.4 and 6.0 x 12.1 m (about 0.6x). Built-ins are read as walls: the edge of the window bench, the kitchen counter, and the edge of the dropped ceiling.
-- Same main-room photo (13:03 spot 1): HorizonNet 6.5 x 14.5 m, + depth check (MoGe-2, wall evidence at 1.6-2.4 m) 8.96 x 17.97 m (-7 % / -2 %).
-- Full table (all spots, HorizonNet vs + depth check): (pending, Colab scripts/depth_batch.ipynb)
+- Depth check: `worker/pipelines/depth_check.py` uses MoGe-2 metric points at wall height (1.6-2.4 m), with the scale fixed by the tripod height.
+  - A wall moves only outward and only by 0.6 m or more.
+  - It moves only when the evidence there beats the evidence at the HorizonNet wall by 1.5x. This keeps glass walls in place.
+  - Run on a Colab T4 (`scripts/depth_batch.ipynb`).
+
+| spot | truth (m) | HorizonNet (m) | mean err | + depth check (m) | mean err |
+|---|---|---|---|---|---|
+| meeting room spot 1 | 4.2 x 3.6 | 4.40 x 3.66 | 3.0 % | 4.39 x 3.65 | 3.0 % |
+| meeting room spot 2 | 4.2 x 3.6 | 4.35 x 3.61 | 1.8 % | 4.34 x 3.60 | 1.7 % |
+| meeting room spot 3 | 4.2 x 3.6 | 3.54 x 4.18 | 1.3 % | 3.53 x 4.17 | 1.4 % |
+| lounge main, 13:03 spot 1 | 9.6 x 18.4 | 6.50 x 14.49 | 26.8 % | 8.88 x 17.30 | 6.7 % |
+| lounge main, rect 2 photo 1 | 9.6 x 18.4 | 5.21 x 11.37 | 42.0 % | 9.23 x 17.80 | 3.6 % |
+| lounge main, rect 2 photo 2 | 9.6 x 18.4 | 6.03 x 12.12 | 35.7 % | 7.20 x 18.02 | 13.5 % |
+| lounge arms, width only (4 photos) | 2.0 | 2.58 / 2.50 / 1.80 / 1.80 | 18.5 % | 2.56 / 2.46 / 1.77 / 1.77 | 18.6 % |
+
+- The depth check leaves the closed room unchanged.
+- It fixes the open main room, where built-ins had been read as walls: mean error 35 % -> 8 % over the 3 photos.
+- It does not change the arm widths.
+- It makes the open ends of the arms longer (10.4 -> 14.7 m, 12.9 -> 17.6 m). There is no wall where an arm opens into the lounge, so both models close it at the far lounge wall.
+- Earlier rule versions, and why they were changed:
+  - v1 took the meeting table as the floor and doubled the room.
+  - v2 allowed small moves and made 2 meeting-room spots worse.
 - Merging: within a rectangle the two photos overlap automatically. Placing the rectangles relative to each other needed manual drag/turn in the merge screen. Auto placement was wrong in this space.
 
 Limits:
