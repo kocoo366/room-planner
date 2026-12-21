@@ -254,8 +254,13 @@ def score(subset, outdir, sheets=6):
     objs = sorted(o for o in glob.glob(os.path.join(subset, 'C2*', '*')) if os.path.exists(os.path.join(o, 'VP01.jpg')))
     rows = []
     os.makedirs(os.path.join(outdir, 'sheets'), exist_ok=True)
+    skipped = []
     for o in objs:
         ob = load_object(o)
+        if 'VP01' not in ob['imgs']:  # VP01 photo exists but its camera is missing in label.json (split data)
+            skipped.append(ob['name'])
+            print(f"skip {ob['name']}: no VP01 camera in label.json", flush=True)
+            continue
         glb = os.path.join(outdir, ob['name'] + '.glb')
         row = {'obj': ob['name'], 'cat': ob['cat'], **{k: v for k, v in gen.get(ob['name'], {}).items()}}
         if not os.path.exists(glb):
@@ -305,6 +310,8 @@ def score(subset, outdir, sheets=6):
         print(json.dumps(row), flush=True)
     json.dump(rows, open(os.path.join(outdir, 'q1.json'), 'w'), indent=1)
     md = report(rows)
+    if skipped:
+        md += f"\nNot scored (VP01 camera missing in label.json): {len(skipped)} ({', '.join(skipped)}).\n"
     open(os.path.join(outdir, 'q1.md'), 'w', encoding='utf-8').write(md)
     print(md)
 
