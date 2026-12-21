@@ -7,6 +7,7 @@ pillow==13.0.0
 huggingface_hub==2.8.0
 click==8.5.1
 tqdm==4.70.1
+scikit-learn==1.10.0  # HorizonNet post_proc (PCA)
 # MoGe-2 for DEPTH_CHECK=1 (code MIT, weights CC BY-NC-SA 4.0 = non-commercial). Installed with --no-deps
 # (its own deps would replace the pinned opencv and pull UI/training packages):
 #   pip install --no-deps git+https://github.com/microsoft/MoGe.git
