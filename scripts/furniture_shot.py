@@ -1,7 +1,7 @@
 """Furniture photo with the 360 camera, driven from the laptop (USB, Insta360 Camera SDK).
 
 One run = front lens only -> take one photo -> download it -> both lenses again (so room 360 shots keep working).
-The photo lands in captures/furniture/; pick it in the web app's 가구 등록 tab ("갤러리에서 선택").
+The photo lands in captures/furniture/ (original + <name>_flat.jpg, the fisheye flattened); pick the _flat.jpg in the web app's 가구 등록 tab ("갤러리에서 선택").
 
 The SDK stays outside this public repo (CLAUDE.md section 9 D4). This script drives the SDK's own prebuilt
 CameraSDKDemo.exe through its text menu (the demo reads its menu choices from stdin, pipe-friendly), so no
@@ -18,6 +18,9 @@ import os
 import subprocess
 import sys
 
+import cv2
+import numpy as np
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'captures', 'furniture')
 DEFAULT_BIN = r'C:\dev\_ext\insta360-sdk\camera\CameraSDK-2.2.4-20261104_100132-win64\bin'
@@ -26,6 +29,31 @@ DEFAULT_BIN = r'C:\dev\_ext\insta360-sdk\camera\CameraSDK-2.2.4-20261104_100132-
 # capture settings 1 switch lens -> 1 front, 2 rear, 3 all; photo 10 take + download (asks a folder).
 LENS_FRONT = ['3', '1', '1', '0']
 LENS_ALL = ['3', '1', '3', '0']
+
+# Single-lens photos come back as a round fisheye (3840x3840 JPEG named .insp; the camera's LINEAR setting is
+# not applied to SDK shots). Model: equidistant, image circle edge = 100 deg off axis (checked on a test shot:
+# columns and blind edges straight). Output: centre crop as a normal perspective photo.
+LENS_HALF_DEG = 100
+OUT_HFOV_DEG = 90
+OUT_PX = 2000
+
+
+def flatten(src, dst):
+    im = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_COLOR)
+    if im is None or im.shape[0] != im.shape[1]:
+        return False
+    n = im.shape[0]
+    c = (n - 1) / 2
+    f = (n / 2) / np.radians(LENS_HALF_DEG)
+    fo = (OUT_PX / 2) / np.tan(np.radians(OUT_HFOV_DEG / 2))
+    u, v = np.meshgrid(np.arange(OUT_PX) - OUT_PX / 2 + .5, np.arange(OUT_PX) - OUT_PX / 2 + .5)
+    r = np.hypot(u, v)
+    k = np.where(r > 0, f * np.arctan2(r, fo) / np.maximum(r, 1e-9), 0)
+    out = cv2.remap(im, (c + u * k).astype(np.float32), (c + v * k).astype(np.float32), cv2.INTER_LINEAR)
+    ok, buf = cv2.imencode('.jpg', out, [cv2.IMWRITE_JPEG_QUALITY, 92])  # imencode: path may be non-ASCII
+    if ok:
+        open(dst, 'wb').write(buf.tobytes())
+    return ok
 
 
 def run_demo(bin_dir, lines, timeout=120):
@@ -64,9 +92,12 @@ def main():
     if not new:
         sys.exit('no photo downloaded; see ' + log)
     for f in new:
-        print(os.path.join(OUT, f))
-    if any(not f.lower().endswith('.jpg') for f in new):
-        print('note: not a .jpg -> the web app cannot read it (camera photo format setting)')
+        src = os.path.join(OUT, f)
+        dst = os.path.splitext(src)[0] + '_flat.jpg'
+        if flatten(src, dst):
+            print('furniture photo:', dst)
+        else:
+            print('downloaded (not a single-lens fisheye, left as is):', src)
 
 
 if __name__ == '__main__':

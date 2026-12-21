@@ -54,8 +54,10 @@ Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-
 - SDK (Camera SDK 2.2.4, X4 Air supported) unzipped OUTSIDE the repo: C:\dev\_ext\insta360-sdk\camera\... (never commit it).
 - Desktop SDK = USB only (no Wi-Fi). On plugging in, pick "Android" on the camera's USB prompt (not "file transfer").
   In file-transfer mode the SDK sees the camera but libusb cannot open it (LIBUSB_ERROR_NOT_SUPPORTED).
+- Driver (once per PC): Android mode is USB 2E1A:0002 with no Windows driver -> Zadig (github pbatard/libwdi)
+  Device > Create New Device, USB ID 2E1A 0002, WinUSB, Install Driver. Never install on 2E1A:1005 (file transfer).
 - Check: `.venv\Scripts\python.exe scripts\furniture_shot.py --probe` -> "Succeed to open camera".
-- Shoot: `.venv\Scripts\python.exe scripts\furniture_shot.py` -> front lens only, one photo, downloaded to captures/furniture/,
+- Shoot: `.venv\Scripts\python.exe scripts\furniture_shot.py` -> front lens only, one photo, downloaded to captures/furniture/ and flattened to <name>_flat.jpg,
   lenses back to both. Then 가구 등록 -> 갤러리에서 선택.
 - Room 360 import still needs "file transfer" mode (import_360.py reads the DCIM drive).
 
