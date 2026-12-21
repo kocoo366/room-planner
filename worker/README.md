@@ -23,6 +23,17 @@ Handles `room_layout` (+ `ping`) only; CPU is enough (~1 min per room). Colab ke
 2. Once: HorizonNet clone at `C:/dev/_ext/HorizonNet` (checkpoint downloads on first run) — or set `HORIZONNET_DIR` in worker/.env.
 3. Start: `C:\dev\room-planner\.venv\Scripts\python.exe worker\local_worker.py` from the repo folder. Prints `worker started; handlers=['ping', 'room_layout']`. Stop: Ctrl+C. Restart any time: pending jobs wait, our own `running` jobs are put back to `pending`.
 
+## 360 camera import (program B, PC)
+1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).
+2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
+   - Photos taken less than 10 min apart are treated as one room (spots 1..N). `--shape free` for L/U rooms; `--per-rect 2` when a U room was shot rectangle by rectangle, 2 photos each.
+   - Originals are copied to `captures/360/<time>/` (gitignored). Already imported files are listed in `captures/360/imported.json`.
+   - Never upload photos showing people: check first, and mark them skipped in imported.json.
+3. The local room worker must be running; rooms appear in the app within seconds.
+
+## Depth check (MoGe-2, Colab T4)
+`scripts/depth_batch.ipynb`: re-measures rooms named `360 12-21...` with `worker/pipelines/depth_check.py` and prints HorizonNet vs + depth. The database is unchanged unless `--update` is given. MoGe-2 weights are CC BY-NC-SA 4.0 (non-commercial): downloaded at run time, never committed. On this PC the model needs about 3 GB of free RAM and takes about 3 min per photo on CPU.
+
 ## Job flow
 `pending` → `claim_job(types)` → `running` → `done` (+ `result`) or `error` (+ `error`).
 Only job types with a handler are claimed; others wait (e.g. furniture3d while `FURNITURE = False`).
