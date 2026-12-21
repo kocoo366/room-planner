@@ -36,7 +36,14 @@ function numInput(value: number, step: number, onChange: (v: number) => void, mi
   return inp;
 }
 
-export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
+export interface RoomEditorHooks {
+  /** a room became current (opened, merged, drawn) -> router shows its id */
+  onRoom?: (row: RoomRow) => void;
+  onDeleted?: () => void;
+  onNext?: (row: RoomRow) => void;
+}
+
+export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}): { refresh: () => void; open: (id: string) => void; drawNew: () => void } {
   let rows: RoomRow[] = [];
   let current: RoomRow | null = null;
   let room: RoomJson | null = null;
@@ -45,13 +52,15 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   const undo: string[] = [];
 
   // ---------- layout ----------
-  const picker = h('select', {});
-  const nameInput = h('input', { type: 'text', placeholder: '방 이름', style: 'width:140px' });
+  const picker = h('select', { style: 'display:none' }); // room choice lives on the home screen now
+  const nameInput = h('input', { type: 'text', placeholder: '방 이름', style: 'width:160px', 'aria-label': '방 이름' });
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
   const delBtn = h('button', { type: 'button', class: 'btn ghost danger' }, '방 삭제');
   const undoBtn = h('button', { type: 'button', class: 'btn' }, '되돌리기');
   const squareBtn = h('button', { type: 'button', class: 'btn' }, '직각으로 정리');
   const newBtn = h('button', { type: 'button', class: 'btn ghost' }, '새 방 직접 그리기');
+  const nextBtn = h('button', { type: 'button', class: 'btn primary next' }, '다음: 가구 놓기 →');
+  nextBtn.onclick = () => { if (current) hooks.onNext?.(current); };
   const mergeBtn = h('button', { type: 'button', class: 'btn' }, '지점 합치기');
   const status = h('div', { class: 'status' });
   const banner = h('div', { class: 'banner' });
@@ -79,7 +88,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
   // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, newBtn, delBtn),
+    h('div', { class: 'actions toolbar' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, h('span', { class: 'grow' }), delBtn, nextBtn),
     status,
     banner,
     h('div', { class: 'room-edit' },
@@ -377,17 +386,19 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     }).catch(() => (status.textContent = '방 사진(파노라마)을 불러오지 못했어요.'));
     fitView();
     renderAll(true);
-    status.textContent = row ? '' : '아직 방이 없습니다. [방 촬영]에서 찍거나 "새 방 직접 그리기"를 누르세요.';
+    status.textContent = row ? '' : '방을 찾지 못했어요. [내 공간]에서 방을 고르세요.';
   }
 
+  let want: string | null = null;
   async function refresh() {
     try {
       rows = await listRooms();
-      const keep = current?.id;
+      const keep = want ?? current?.id;
+      want = null;
       picker.replaceChildren(...rows.map((r) => h('option', { value: r.id }, `${r.name ?? '방'} · ${new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`)));
       const pick = rows.find((r) => r.id === keep) ?? rows[0] ?? null;
       if (pick) picker.value = pick.id;
-      if (!dirty || !current) load(pick);
+      if (!dirty || !current || current.id !== pick?.id) load(pick);
     } catch (e) {
       status.textContent = (e as Error).message;
     }
@@ -427,7 +438,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       rows = rows.map((r) => (r.id === current!.id ? current! : r));
       room = clone(current.room);
       dirty = false;
-      status.textContent = '저장했습니다 ✓';
+      status.textContent = '저장했습니다 ✓ 이제 [다음: 가구 놓기]로 가구를 놓아 보세요.';
       renderAll();
     } catch (e) {
       status.textContent = (e as Error).message;
@@ -454,6 +465,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       if (rows[0]) picker.value = rows[0].id;
       load(rows[0] ?? null);
       status.textContent = `"${gone.name ?? '방'}"을(를) 삭제했어요.`;
+      hooks.onDeleted?.();
     } catch (e) {
       status.textContent = (e as Error).message;
     }
@@ -466,6 +478,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       picker.prepend(h('option', { value: row.id }, row.name ?? '방'));
       picker.value = row.id;
       load(row);
+      hooks.onRoom?.(row);
       status.textContent = '지점을 합친 새 방을 저장했어요.';
     });
   };
@@ -478,6 +491,7 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
       picker.prepend(h('option', { value: row.id }, row.name ?? '방'));
       picker.value = row.id;
       load(row);
+      hooks.onRoom?.(row);
       status.textContent = '4×3m 방을 만들었어요. 벽을 눌러 실제 길이로 고치세요.';
     } catch (e) {
       status.textContent = (e as Error).message;
@@ -486,5 +500,9 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     }
   };
 
-  return { refresh };
+  return {
+    refresh,
+    open: (id: string) => { want = id; refresh(); },
+    drawNew: () => newBtn.click(),
+  };
 }

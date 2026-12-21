@@ -7,6 +7,8 @@ import { h } from './shared/dom';
 import { mountRoomEditor } from './room/editor';
 import { mountSensorCheck } from './shared/sensor-check';
 import { mountLayoutEditor } from './editor/layout';
+import { mountHome } from './shared/home';
+import { listRooms } from './api/rooms';
 
 const info = document.getElementById('info')!;
 info.textContent = `v${__APP_VERSION__} · three r${THREE.REVISION}`;
@@ -30,25 +32,79 @@ pingBtn.onclick = async () => {
   }
 };
 
-// T05: tabs (room capture / furniture / 3D view)
+// 12/21 UX pass: home (내 공간) -> new room / one room's workspace (1 모양 확인 -> 2 가구 놓기) / add furniture.
+// Routes: #home, #new, #furniture[/<roomId>], #room/<id>/shape, #room/<id>/place
 const panels = Array.from(document.querySelectorAll<HTMLElement>('.jobs-box')).map(mountJobsPanel);
 const refreshJobs = () => panels.forEach((p) => p.refresh());
-mountRoomCapture(document.getElementById('room')!, refreshJobs);
+const go = (hash: string) => { if (location.hash !== hash) location.hash = hash; else route(); };
+let lastRoom: string | null = null;
+
+const home = mountHome(document.getElementById('home')!, {
+  openRoom: (id, step) => go(`#room/${id}/${step}`),
+  newRoom: () => go('#new'),
+  addFurniture: () => go('#furniture'),
+});
+mountRoomCapture(document.getElementById('room')!, refreshJobs, () => roomEditor.drawNew());
 mountFurnitureRegister(document.getElementById('furniture')!, refreshJobs);
 mountSensorCheck(document.getElementById('sensor')!);
-// T09: layout editor in the 3D tab; ping + sensor tools move into its side panel
 const tools = h('details', { class: 'tools' }, h('summary', {}, '도구 (연결 테스트 · 센서 확인)'), document.querySelector('.view-bar')!);
-const layoutEditor = mountLayoutEditor(document.getElementById('view')!, tools);
-const roomEditor = mountRoomEditor(document.getElementById('roomedit')!);
+const layoutEditor = mountLayoutEditor(document.getElementById('view')!, tools, {
+  onAddFurniture: () => go(`#furniture/${lastRoom ?? ''}`),
+});
+const roomEditor = mountRoomEditor(document.getElementById('roomedit')!, {
+  onRoom: (row) => { lastRoom = row.id; history.replaceState(null, '', `#room/${row.id}/shape`); crumb.textContent = row.name ?? '방'; },
+  onDeleted: () => go('#home'),
+  onNext: (row) => go(`#room/${row.id}/place`),
+});
 
-const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('#tabs button'));
-function show(tab: string) {
-  tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  document.querySelectorAll<HTMLElement>('.page').forEach((p) => p.classList.toggle('on', p.id === `page-${tab}`));
-  if (tab === 'roomedit') roomEditor.refresh();
-  else if (tab === 'view') layoutEditor.refresh();
-  else if (tab !== 'view') refreshJobs();
-  location.hash = tab;
+const crumb = document.getElementById('crumb')!;
+const back = document.getElementById('back') as HTMLButtonElement;
+const steps = Array.from(document.querySelectorAll<HTMLButtonElement>('#steps button'));
+document.getElementById('brand')!.onclick = () => go('#home');
+let backTo = '#home';
+back.onclick = () => go(backTo);
+steps.forEach((b) => (b.onclick = () => lastRoom && go(`#room/${lastRoom}/${b.dataset.step}`)));
+
+async function roomName(id: string) {
+  try {
+    const rows = await listRooms();
+    return rows.find((r) => r.id === id)?.name ?? '방';
+  } catch {
+    return '방';
+  }
 }
-tabs.forEach((b) => (b.onclick = () => show(b.dataset.tab!)));
-show(location.hash.slice(1) || 'room');
+
+function route() {
+  const [page, id, step] = location.hash.slice(1).split('/');
+  let show = 'home';
+  backTo = '#home';
+  crumb.textContent = '';
+  document.body.classList.remove('in-room');
+  if (page === 'room' && id && (step === 'shape' || step === 'place')) {
+    show = step;
+    lastRoom = id;
+    document.body.classList.add('in-room');
+    steps.forEach((b) => b.classList.toggle('on', b.dataset.step === step));
+    roomName(id).then((n) => { if (lastRoom === id) crumb.textContent = n; });
+    if (step === 'shape') roomEditor.open(id);
+    else layoutEditor.open(id);
+  } else if (page === 'new') {
+    show = 'new';
+    crumb.textContent = '새 방 만들기';
+    refreshJobs();
+  } else if (page === 'furniture') {
+    show = 'furniture';
+    crumb.textContent = '가구 추가';
+    if (id) backTo = `#room/${id}/place`;
+    refreshJobs();
+  } else {
+    home.refresh();
+  }
+  document.body.classList.toggle('at-home', show === 'home');
+  document.querySelectorAll<HTMLElement>('.page').forEach((p) => p.classList.toggle('on', p.id === `page-${show}`));
+}
+// old tab links (#room = capture, #roomedit, #view) -> new routes
+const legacy: Record<string, string> = { '#room': '#new', '#roomedit': '#home', '#view': '#home' };
+if (legacy[location.hash]) history.replaceState(null, '', legacy[location.hash]);
+window.addEventListener('hashchange', route);
+route();

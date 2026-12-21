@@ -25,7 +25,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
     for (const k of ['w', 'd', 'h'] as const) dimInputs[k].placeholder = `기본 ${Math.round(d[k] * 100)}`;
     const n = CATEGORIES.find((c) => c.id === catSelect.value)?.n ?? 0;
     defaultNote.textContent = n
-      ? `기본값 = 실제 사무실 3D 스캔(AI Hub 048) ${n}개의 중간값. 줄자로 재서 넣으면 더 정확해요.`
+      ? `비워 두면 기본값을 써요. 기본값 = 실제 사무실 3D 스캔(AI Hub 048) ${n}개의 중간값. 줄자로 재서 넣으면 더 정확해요.`
       : '이 종류는 스캔 자료가 없어 임시 기본값을 써요. 가능하면 직접 재서 넣어 주세요.';
   }
   catSelect.addEventListener('change', showDefaults);
@@ -81,7 +81,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
         },
         paths,
       );
-      status.textContent = `작업 등록 완료 ✓ (${dims.w}×${dims.d}×${dims.h}m)`;
+      status.textContent = `올렸어요 ✓ 3D로 만드는 중이에요 (${dims.w}×${dims.d}×${dims.h} m, 3~4분).`;
       onJob(job);
       photo = null;
       preview.replaceChildren();
@@ -95,22 +95,33 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
   }
 
   root.replaceChildren(
-    h('h2', {}, '가구 등록'),
-    h('ul', { class: 'guide' }, h('li', {}, '가구 전체가 정면에서 보이게 1장 찍으세요. 배경이 단순할수록 좋습니다.'), h('li', {}, '사람 얼굴이나 문서가 찍히지 않게 해 주세요.')),
-    h('div', { class: 'actions' }, fileButton('📷 카메라로 찍기', { capture: true }, setPhoto), fileButton('🖼 갤러리에서 선택', {}, setPhoto)),
-    preview,
-    h('label', { class: 'field' }, '이름 ', nameInput),
-    h('label', { class: 'field' }, '종류 ', catSelect),
-    h(
-      'div',
-      { class: 'field' },
-      '치수 (cm, 비우면 기본값) ',
-      h('label', {}, '가로 ', dimInputs.w),
-      h('label', {}, '깊이 ', dimInputs.d),
-      h('label', {}, '높이 ', dimInputs.h),
-      defaultNote,
-    ),
-    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: submit }, '업로드하고 3D 만들기')),
+    h('h2', {}, '가구 추가'),
+    h('p', { class: 'hint big' }, '사진 1장과 크기를 넣으면 3D 가구를 만들어요. Colab 작업자에서 3~4분 걸리고, 다 되면 [가구 놓기] 목록과 [내 공간]에 나타나요.'),
+    h('section', { class: 'row step-card' },
+      h('div', { class: 'row-head' }, h('span', { class: 'num' }, '1'), '사진'),
+      h('ul', { class: 'guide' },
+        h('li', {}, '가구 전체가 정면(조금 비스듬히도 좋아요)에서 보이게 1장. 배경이 단순할수록 좋아요.'),
+        h('li', {}, '사람 얼굴이나 문서가 찍히지 않게 해 주세요.')),
+      h('div', { class: 'actions' }, fileButton('📷 카메라로 찍기', { capture: true }, setPhoto), fileButton('🖼 파일에서 선택', {}, setPhoto)),
+      h('details', {},
+        h('summary', {}, '360 카메라로 찍기 (노트북)'),
+        h('ol', { class: 'guide' },
+          h('li', {}, '카메라를 USB로 꽂고 카메라 화면에서 "Android"를 고릅니다.'),
+          h('li', {}, '앞 렌즈를 가구 정면에 두고 노트북에서 ', h('code', {}, 'scripts\\furniture_shot.py'), ' 실행 (약 20초).'),
+          h('li', {}, '[파일에서 선택] → captures\\furniture 폴더의 ', h('b', {}, '…_flat.jpg'), '를 고릅니다.'))),
+      preview),
+    h('section', { class: 'row step-card' },
+      h('div', { class: 'row-head' }, h('span', { class: 'num' }, '2'), '이름과 종류'),
+      h('label', { class: 'field' }, '이름 ', nameInput),
+      h('label', { class: 'field' }, '종류 ', catSelect)),
+    h('section', { class: 'row step-card' },
+      h('div', { class: 'row-head' }, h('span', { class: 'num' }, '3'), '크기 (cm)'),
+      h('div', { class: 'field' },
+        h('label', {}, '가로 ', dimInputs.w),
+        h('label', {}, '깊이 ', dimInputs.d),
+        h('label', {}, '높이 ', dimInputs.h)),
+      defaultNote),
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary big', onclick: submit }, '3D 가구 만들기')),
     status,
   );
 }

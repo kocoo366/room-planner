@@ -29,7 +29,7 @@ const catLabel = (c: string) => CATEGORIES.find((x) => x.id === c)?.label ?? c;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 const normDeg = (d: number) => ((Math.round(d) % 360) + 360) % 360;
 
-export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): { refresh: () => void } {
+export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: { onAddFurniture?: () => void } = {}): { refresh: () => void; open: (id: string) => void } {
   let rooms: RoomRow[] = [];
   let furniture: FurnitureRow[] = [];
   let layouts: LayoutRow[] = [];
@@ -42,8 +42,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   let seq = 0;
 
   // ---------- DOM ----------
-  const roomPick = h('select', {});
-  const layoutPick = h('select', {});
+  const roomPick = h('select', { style: 'display:none' }); // room choice lives on the home screen now
+  const layoutPick = h('select', { 'aria-label': '배치안' });
   const nameInput = h('input', { type: 'text', placeholder: '배치 이름', style: 'width:120px' });
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
   const topBtn = h('button', { type: 'button', class: 'btn' }, '위에서 보기');
@@ -56,10 +56,14 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   const selBox = h('div', { class: 'height-box' });
   const warnBox = h('div', {});
   const catalog = h('div', { class: 'catalog' });
-  const panel = h('div', { class: 'room-panel' }, warnBox, h('h3', {}, '가구 추가 (누르면 방 가운데에 놓여요)'), catalog, toolsSlot ?? '');
+  const addBtn = h('button', { type: 'button', class: 'btn small', onclick: () => hooks.onAddFurniture?.() }, '+ 새 가구');
+  const panel = h('div', { class: 'room-panel' }, warnBox,
+    h('div', { class: 'panel-head' }, h('h3', {}, '내 가구'), addBtn),
+    h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌릴 수 있어요.'),
+    catalog, toolsSlot ?? '');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions' }, roomPick, layoutPick, nameInput, saveBtn, topBtn, panoBtn, insideBtn),
+    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -314,7 +318,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   function renderCatalog() {
     catalog.replaceChildren();
     if (!furniture.length) {
-      catalog.append(h('p', { class: 'hint' }, '완성된 가구가 없어요. [가구 등록]에서 사진을 올리고 Colab 작업자를 켜 주세요.'));
+      catalog.append(h('div', { class: 'empty' }, h('p', {}, '아직 만든 가구가 없어요.'), h('p', { class: 'hint' }, '가구 사진 1장으로 3D 가구를 만들 수 있어요.'), h('button', { type: 'button', class: 'btn primary', onclick: () => hooks.onAddFurniture?.() }, '+ 가구 추가')));
       return;
     }
     for (const f of furniture) {
@@ -402,7 +406,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     }
     clearItems();
     if (!r) {
-      status.textContent = '방이 없어요. [방 촬영] 또는 [방 편집]에서 먼저 방을 만드세요.';
+      status.textContent = '방을 찾지 못했어요. [내 공간]에서 방을 고르세요.';
       render();
       return;
     }
@@ -459,12 +463,18 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     }
   };
 
+  let want: string | null = null;
   async function refresh() {
-    if (dirty) return; // keep unsaved work when coming back to the tab
+    if (dirty && (!want || want === room?.id)) { // keep unsaved work when coming back to the same room
+      want = null;
+      try { furniture = await listFurniture(); renderCatalog(); } catch { /* keep the old list */ }
+      return;
+    }
     try {
       [rooms, furniture] = await Promise.all([listRooms(), listFurniture()]);
       renderCatalog();
-      const keep = room?.id;
+      const keep = want ?? room?.id;
+      want = null;
       roomPick.replaceChildren(...rooms.map((r) => h('option', { value: r.id }, r.name ?? '방')));
       const pick = rooms.find((r) => r.id === keep) ?? rooms[0] ?? null;
       if (pick) roomPick.value = pick.id;
@@ -475,5 +485,5 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
   }
 
   renderSide();
-  return { refresh };
+  return { refresh, open: (id: string) => { want = id; refresh(); } };
 }

@@ -17,7 +17,7 @@ interface Row {
   count: HTMLElement;
 }
 
-export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): void {
+export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void, onDrawNew?: () => void): void {
   const status = h('div', { class: 'status' });
   let busy = false;
 
@@ -71,6 +71,9 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
   const shapeSelect = h('select', {},
     h('option', { value: 'rect' }, '직사각형 (벽 4개)'),
     h('option', { value: 'free' }, '그 외 (ㄱ자·ㄷ자 등)'));
+  const panoShape = h('select', {},
+    h('option', { value: 'rect' }, '직사각형 (벽 4개)'),
+    h('option', { value: 'free' }, '그 외 (ㄱ자·ㄷ자 등)'));
   const heightInput = h('input', { type: 'number', step: '0.05', min: '0.8', max: '2.0', value: '1.5', inputmode: 'decimal' });
   const panoShots: Shrunk[] = [];
   const tripodInput = h('input', { type: 'number', step: 0.01, min: 0.5, max: 2.5, value: localStorage.getItem('tripodH') ?? '1.4' });
@@ -103,7 +106,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
     busy = true;
     try {
       const paths = await uploadInputs(items, (d, t) => (status.textContent = `업로드 중 ${d}/${t}`));
-      const params: Record<string, unknown> = { capture: mode, camera_height_m: camH, room_shape: shapeSelect.value };
+      const params: Record<string, unknown> = { capture: mode, camera_height_m: camH, room_shape: mode === 'pano' ? panoShape.value : shapeSelect.value };
       if (mode === 'pano') params.tripod_height_m = camH; // measured tripod height (360 camera)
       if (mode === 'frames') {
         params.rows = { up: rows[0].shots.length, down: rows[1].shots.length };
@@ -114,7 +117,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
         }
       }
       const job = await createJob('room_layout', params, paths);
-      status.textContent = `작업 등록 완료 ✓ (사진 ${paths.length}장)`;
+      status.textContent = `올렸어요 ✓ 방을 만드는 중이에요 (1~2분). 완성되면 [내 공간]에 나타나요.`;
       onJob(job);
       rows.forEach((r) => (r.shots = []));
       rows.forEach(renderRow);
@@ -140,62 +143,79 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void): 
       });
     },
   }, '📷 자동 촬영 시작 (추천)');
+  const panoUpload = h(
+    'details',
+    {},
+    h('summary', {}, '360 사진 파일을 직접 올리기'),
+    h('div', { class: 'hint' }, '카메라 내 스티칭을 켠 360° 사진(.jpg, 가로:세로 = 2:1)만 됩니다. .insp 파일은 안 돼요.'),
+    h('label', { class: 'field' }, '방 모양 ', panoShape),
+    h('label', { class: 'field' }, '카메라 높이 (m, 바닥에서 렌즈 중심까지) ', tripodInput),
+    h(
+      'div',
+      { class: 'actions' },
+      fileButton('🖼 360 사진 선택', {}, async (f) => {
+        if (busy) return;
+        busy = true;
+        try {
+          panoShots.splice(0, panoShots.length, await shrinkPhoto(f[0], 4096, 0.9)); // keep detail for the textured room
+          const p = panoShots[0];
+          const ratio = p.width / p.height;
+          panoInfo.textContent = `${p.width}×${p.height}${Math.abs(ratio - 2) > 0.1 ? ' ⚠ 2:1이 아님' : ' ✓'}`;
+        } finally {
+          busy = false;
+        }
+      }),
+      panoInfo,
+      h('button', { type: 'button', class: 'btn primary', onclick: () => submit('pano') }, '올리고 방 만들기'),
+    ),
+  );
   root.replaceChildren(
-    h('h2', {}, '방 촬영'),
-    h('section', { class: 'row' },
-      h('div', { class: 'hint' }, '방 가운데쯤에 서서 태블릿을 세로로 가슴 높이에 드세요. 화면 안내대로 위로 한 바퀴, 아래로 한 바퀴 천천히 돌면 자동으로 찍힙니다.'),
-      h('div', { class: 'actions' }, autoBtn)),
-    h('h3', {}, '직접 찍기 / 갤러리에서 고르기'),
-    h(
-      'ul',
-      { class: 'guide' },
-      h('li', {}, '방에서 벽과 최대한 떨어진 곳에 서세요 (가구 옆도 괜찮아요).'),
-      h('li', {}, '태블릿을 세로로, 가슴 높이에 들고, 확대 없이(1x) 찍습니다.'),
-      h('li', {}, '태블릿이 그 자리에 머물도록 발을 옮기며 시계 방향으로 돌고, 앞 사진과 절반쯤 겹치게 찍습니다 (한 바퀴 약 12~15장).'),
-    ),
-    ...rows.map((r) =>
+    h('h2', {}, '새 방 만들기'),
+    h('p', { class: 'hint big' }, '방법을 하나 고르세요. 360 카메라가 가장 정확하고 빨라요.'),
+    h('section', { class: 'method rec' },
+      h('div', { class: 'method-head' }, h('span', { class: 'method-ico' }, '◎'), h('b', {}, '360 카메라로 찍기'), h('span', { class: 'tag ok' }, '추천')),
+      h('ol', { class: 'steps-v' },
+        h('li', {}, h('b', {}, '찍기 '), '삼각대에 카메라를 세우고(렌즈 높이 약 1.4 m) 방 가운데에서 1장. ㄱ·ㄷ자 방은 사각형 구역마다 마주 보는 모서리에서 2장씩.'),
+        h('li', {}, h('b', {}, '연결 '), '카메라를 노트북에 USB로 꽂고 카메라 화면에서 "파일 전송"을 고릅니다.'),
+        h('li', {}, h('b', {}, '기다리기 '), '노트북의 가져오기 프로그램이 사진을 올리고 방을 만들어요 (한 장에 약 20초). 완성되면 [내 공간]에 카드로 나타나요.')),
+      h('div', { class: 'hint' }, '가져오기 프로그램: 노트북에서 ', h('code', {}, '.venv\\Scripts\\python.exe scripts\\import_360.py'), ' 실행 (worker/README.md)'),
+      panoUpload),
+    h('section', { class: 'method' },
+      h('div', { class: 'method-head' }, h('span', { class: 'method-ico' }, '✎'), h('b', {}, '직접 그리기')),
+      h('div', { class: 'hint' }, '4 × 3 m 방에서 시작해 벽을 눌러 실제 길이를 넣어요. 사진이 없을 때 쓰세요.'),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => onDrawNew?.() }, '빈 방에서 시작'))),
+    h('details', { class: 'method' },
+      h('summary', {}, h('span', { class: 'method-ico' }, '▢'), ' 태블릿·휴대폰으로 찍기 (보조, 정확도 낮음)'),
+      h('section', { class: 'row' },
+        h('div', { class: 'hint' }, '방 가운데쯤에 서서 태블릿을 세로로 가슴 높이에 드세요. 화면 안내대로 위로 한 바퀴, 아래로 한 바퀴 천천히 돌면 자동으로 찍힙니다.'),
+        h('div', { class: 'actions' }, autoBtn)),
+      h('h3', {}, '직접 찍기 / 갤러리에서 고르기'),
       h(
-        'section',
-        { class: 'row' },
-        h('div', { class: 'row-head' }, h('b', {}, r.title), ' ', r.count),
-        h('div', { class: 'hint' }, r.hint),
+        'ul',
+        { class: 'guide' },
+        h('li', {}, '방에서 벽과 최대한 떨어진 곳에 서세요 (가구 옆도 괜찮아요).'),
+        h('li', {}, '태블릿을 세로로, 가슴 높이에 들고, 확대 없이(1x) 찍습니다.'),
+        h('li', {}, '태블릿이 그 자리에 머물도록 발을 옮기며 시계 방향으로 돌고, 앞 사진과 절반쯤 겹치게 찍습니다 (한 바퀴 약 12~15장).'),
+      ),
+      ...rows.map((r) =>
         h(
-          'div',
-          { class: 'actions' },
-          fileButton('📷 카메라로 찍기', { capture: true }, (f) => addShots(r, f, false)),
-          fileButton('🖼 갤러리에서 선택', { multiple: true }, (f) => addShots(r, f, true)),
-          h('button', { type: 'button', class: 'btn ghost', onclick: () => { if (!busy) { r.shots = []; renderRow(r); } } }, '전체 지우기'),
+          'section',
+          { class: 'row' },
+          h('div', { class: 'row-head' }, h('b', {}, r.title), ' ', r.count),
+          h('div', { class: 'hint' }, r.hint),
+          h(
+            'div',
+            { class: 'actions' },
+            fileButton('📷 카메라로 찍기', { capture: true }, (f) => addShots(r, f, false)),
+            fileButton('🖼 갤러리에서 선택', { multiple: true }, (f) => addShots(r, f, true)),
+            h('button', { type: 'button', class: 'btn ghost', onclick: () => { if (!busy) { r.shots = []; renderRow(r); } } }, '전체 지우기'),
+          ),
+          r.list,
         ),
-        r.list,
       ),
-    ),
-    h('label', { class: 'field' }, '방 모양 ', shapeSelect),
-    h('label', { class: 'field' }, '태블릿 높이 (m, 바닥에서 렌즈까지) ', heightInput),
-    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => submit('frames') }, '업로드하고 방 만들기')),
-    h(
-      'details',
-      {},
-      h('summary', {}, '360° 카메라 사진 1장으로 올리기'),
-      h('div', { class: 'hint' }, '카메라 내 스티칭을 켠 360° 사진(.jpg, 가로:세로 = 2:1)만 됩니다. .insp 파일은 안 돼요.'),
-      h('label', { class: 'field' }, '카메라 높이 (m, 바닥에서 렌즈 중심까지) ', tripodInput),
-      h(
-        'div',
-        { class: 'actions' },
-        fileButton('🖼 파노라마 선택', {}, async (f) => {
-          if (busy) return;
-          busy = true;
-          try {
-            panoShots.splice(0, panoShots.length, await shrinkPhoto(f[0], 4096, 0.9)); // keep detail for the textured room
-            const p = panoShots[0];
-            const ratio = p.width / p.height;
-            panoInfo.textContent = `${p.width}×${p.height}${Math.abs(ratio - 2) > 0.1 ? ' ⚠ 2:1이 아님' : ' ✓'}`;
-          } finally {
-            busy = false;
-          }
-        }),
-        panoInfo,
-        h('button', { type: 'button', class: 'btn', onclick: () => submit('pano') }, '파노라마로 올리기'),
-      ),
+      h('label', { class: 'field' }, '방 모양 ', shapeSelect),
+      h('label', { class: 'field' }, '태블릿 높이 (m, 바닥에서 렌즈까지) ', heightInput),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => submit('frames') }, '업로드하고 방 만들기')),
     ),
     status,
   );
