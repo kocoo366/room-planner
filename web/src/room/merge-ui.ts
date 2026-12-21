@@ -2,8 +2,9 @@
 // and turn it by 90 degrees (manual merge = safety net when auto alignment fails). Saves a new room.
 import { h } from '../shared/dom';
 import { createRoom, type RoomRow } from '../api/rooms';
-import { createJob, waitForJob } from '../api/client';
-import { autoAlign, autoShift, mergeSpots, placed, rectOf, type KnownPose, type Spot } from './merge';
+import { createJob, outputUrl, waitForJob } from '../api/client';
+import { spotPhoto, type SpotPhoto } from './spot-photo';
+import { autoAlign, autoShift, mergeSpots, placed, rectOf, spotOutline, type KnownPose, type Spot } from './merge';
 import type { Vec2 } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -37,7 +38,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   const closeBtn = h('button', { type: 'button', class: 'btn ghost' }, '닫기');
   overlay.append(
     h('div', { class: 'mg-top' }, h('h2', {}, '지점 합치기'), h('div', { class: 'actions' }, autoBtn, saveBtn, closeBtn)),
-    h('p', { class: 'hint' }, '같은 방에서 찍은 360 지점들을 한 평면으로 합쳐요. 자동 맞춤이 틀리면 지점을 골라 끌어서 옮기거나 90° 돌리세요. 놓으면 가까운 벽에 붙어요.'),
+    h('p', { class: 'hint' }, '사각형마다 사진을 펼쳐 보여 줘요: 안쪽은 위에서 본 바닥, 바깥 띠는 벽을 눕혀 펼친 모습(창문·문 위치로 방향 확인). 사각형을 골라 끌면 그 사각형의 사진들이 함께 움직이고, 90° 회전도 함께 돌아요. 사각형 1은 기준이라 고정이에요.'),
     h('div', { class: 'mg-body' }, h('div', { class: 'mg-plan-box' }, svg), list),
     status,
   );
@@ -55,29 +56,56 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
     render();
   }
 
-  function render() {
-    // list
+  const photos = new Map<string, SpotPhoto | null>();
+  const rectKey = (i: number) => rectOf(spots[i]) ?? 100 + i; // spots without a rectangle = own group
+  const groupColor = (i: number) => {
+    const keys = [...new Set(spots.map((_, j) => rectKey(j)))];
+    return COLORS[keys.indexOf(rectKey(i)) % COLORS.length];
+  };
+  const labelOf = (i: number) => {
+    const r = rectOf(spots[i]);
+    if (r === null) return `${i + 1}`;
+    const n = spots.slice(0, i + 1).filter((s) => rectOf(s) === r).length;
+    return `${r}-${n}`;
+  };
+
+  function renderList() {
+    const groups = [...new Set(spots.map((_, i) => rectKey(i)))];
+    const selKey = spots[sel] ? rectKey(sel) : null;
+    const others = cands.filter((r) => !chosen.has(r.id));
+    const pick = (r: RoomRow) => {
+      const cb = h('input', { type: 'checkbox', checked: chosen.has(r.id) });
+      cb.addEventListener('change', () => {
+        if (cb.checked) chosen.add(r.id);
+        else chosen.delete(r.id);
+        rebuild();
+      });
+      return cb;
+    };
     list.replaceChildren(
-      h('h3', {}, '지점 (위에서부터 1, 2, …)'),
-      ...cands.map((r) => {
-        const i = spots.findIndex((s) => s.id === r.id);
-        const cb = h('input', { type: 'checkbox', checked: chosen.has(r.id) });
-        cb.addEventListener('change', () => {
-          if (cb.checked) chosen.add(r.id);
-          else chosen.delete(r.id);
-          rebuild();
-        });
-        const row = h('div', { class: `mg-item${i === sel && i > 0 ? ' on' : ''}` },
-          cb,
-          h('span', { class: 'mg-dot', style: `background:${i >= 0 ? COLORS[i % COLORS.length] : 'transparent'}` }),
-          h('span', { class: 'mg-name' }, `${i >= 0 ? `${i + 1}. ` : ''}${r.name ?? '방'}`),
-          i > 0 ? h('button', { type: 'button', class: 'btn small', onclick: (e: Event) => { e.stopPropagation(); turn(i); } }, '90° 회전') : null,
+      h('h3', {}, '사각형 (눌러서 고르기 · 고른 것만 사진이 진하게 보여요)'),
+      ...groups.map((key) => {
+        const members = spots.map((_, i) => i).filter((i) => rectKey(i) === key);
+        const first = members[0];
+        const fixed = members.includes(0);
+        const head = h('div', { class: `mg-item${key === selKey ? ' on' : ''}` },
+          h('span', { class: 'mg-dot', style: `background:${groupColor(first)}` }),
+          h('span', { class: 'mg-name' }, `${key < 100 ? `사각형 ${key}` : `지점 ${first + 1}`}${fixed ? ' (기준, 고정)' : ''}`),
+          !fixed ? h('button', { type: 'button', class: 'btn small', onclick: (e: Event) => { e.stopPropagation(); turn(first); } }, '90° 회전') : null,
         );
-        if (i > 0) row.addEventListener('click', () => { sel = i; render(); });
-        return row;
+        head.addEventListener('click', () => { sel = first; render(); });
+        const rows = members.map((i) => {
+          const r = cands.find((c) => c.id === spots[i].id)!;
+          return h('div', { class: 'mg-item mg-sub' }, pick(r), h('span', { class: 'mg-name' }, `${labelOf(i)} · ${(r.name ?? '').replace(/ 사각형\d+$/, '')}`));
+        });
+        return h('div', { class: 'mg-group' }, head, ...rows);
       }),
+      others.length ? h('details', { class: 'mg-more' }, h('summary', {}, `다른 360 지점 추가 (${others.length})`), ...others.map((r) => h('div', { class: 'mg-item mg-sub' }, pick(r), h('span', { class: 'mg-name' }, r.name ?? '방')))) : '',
     );
-    // plan
+  }
+
+  function render() {
+    renderList();
     svg.replaceChildren();
     if (spots.length < 2) {
       status.textContent = '합칠 지점을 2개 이상 고르세요.';
@@ -96,22 +124,44 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
       merged = m.floor_polygon.map(([x, z]) => [x + ox, z + oz] as Vec2);
     } catch { /* preview only */ }
     const all = P.flatMap((p) => p.poly);
-    const x0 = Math.min(...all.map((p) => p[0])) - 1;
-    const z0 = Math.min(...all.map((p) => p[1])) - 1;
-    const w = Math.max(...all.map((p) => p[0])) - x0 + 1;
-    const d = Math.max(...all.map((p) => p[1])) - z0 + 1;
+    const x0 = Math.min(...all.map((p) => p[0])) - 2;
+    const z0 = Math.min(...all.map((p) => p[1])) - 2;
+    const w = Math.max(...all.map((p) => p[0])) - x0 + 2;
+    const d = Math.max(...all.map((p) => p[1])) - z0 + 2;
     svg.setAttribute('viewBox', `${x0} ${z0} ${w} ${d}`);
     const sw = Math.max(w, d) / 250;
+    const selKey = spots[sel] ? rectKey(sel) : null;
+    // photos: one per rectangle (its first spot), the chosen rectangle on top and opaque
+    const firsts = [...new Set(spots.map((_, i) => rectKey(i)))].map((key) => spots.findIndex((_, i) => rectKey(i) === key));
+    const order = [...firsts.filter((i) => rectKey(i) !== selKey), ...firsts.filter((i) => rectKey(i) === selKey)];
+    for (const i of order) {
+      const s = spots[i];
+      if (!photos.has(s.id)) {
+        photos.set(s.id, null);
+        const path = s.room.texture?.panorama_path;
+        if (path) void spotPhoto(s.id, s.room, spotOutline(s.room), outputUrl(path)).then((ph) => { photos.set(s.id, ph); render(); });
+        continue;
+      }
+      const ph = photos.get(s.id);
+      if (!ph) continue;
+      const k = ((s.k % 4) + 4) % 4;
+      const [cs, sn] = [[1, 0], [0, 1], [-1, 0], [0, -1]][k];
+      svg.append(svgEl('image', { href: ph.url, x: ph.x0, y: ph.z0, width: ph.w, height: ph.h, preserveAspectRatio: 'none',
+        transform: `matrix(${cs} ${sn} ${-sn} ${cs} ${s.dx} ${s.dz})`, opacity: rectKey(i) === selKey ? 0.95 : 0.3, 'pointer-events': 'none' }));
+    }
     P.forEach((p, i) => {
-      const c = COLORS[i % COLORS.length];
-      const poly = svgEl('polygon', { points: p.poly.map((q) => q.join(',')).join(' '), fill: c, 'fill-opacity': i === sel ? 0.22 : 0.1, stroke: c, 'stroke-width': sw * (i === sel ? 2.5 : 1.5), 'data-i': i });
-      svg.append(poly);
-      svg.append(svgEl('circle', { cx: p.cam[0], cy: p.cam[2], r: sw * 5, fill: c }));
-      const t = svgEl('text', { x: p.cam[0], y: p.cam[2] - sw * 8, fill: '#fff', 'font-size': sw * 14, 'text-anchor': 'middle' });
-      t.textContent = String(i + 1);
+      const c = groupColor(i);
+      const on = rectKey(i) === selKey;
+      svg.append(svgEl('polygon', { points: p.poly.map((q) => q.join(',')).join(' '), fill: c, 'fill-opacity': on ? 0.08 : 0.04, stroke: c, 'stroke-width': sw * (on ? 2.5 : 1.2), 'data-i': i }));
+    });
+    P.forEach((p, i) => {
+      const c = groupColor(i);
+      svg.append(svgEl('circle', { cx: p.cam[0], cy: p.cam[2], r: sw * 5, fill: c, stroke: '#000', 'stroke-width': sw }));
+      const t = svgEl('text', { x: p.cam[0], y: p.cam[2] - sw * 8, fill: '#fff', stroke: '#000', 'stroke-width': sw * 0.6, 'paint-order': 'stroke', 'font-size': sw * 13, 'text-anchor': 'middle' });
+      t.textContent = labelOf(i);
       svg.append(t);
     });
-    if (merged.length) svg.append(svgEl('polygon', { points: merged.map((q) => q.join(',')).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': sw, 'stroke-dasharray': `${sw * 6} ${sw * 4}` }));
+    if (merged.length) svg.append(svgEl('polygon', { points: merged.map((q) => q.join(',')).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': sw, 'stroke-dasharray': `${sw * 6} ${sw * 4}`, 'pointer-events': 'none' }));
     const xs = merged.map((q) => q[0]);
     const zs = merged.map((q) => q[1]);
     status.textContent = (merged.length ? `합친 모양: 꼭짓점 ${merged.length}개, 전체 ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m (흰 점선)` : '') + (photoNote ? ` · ${photoNote}` : '');
@@ -203,8 +253,9 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   };
   svg.addEventListener('pointerdown', (e) => {
     const hit = (e.target as Element).getAttribute?.('data-i');
-    if (hit && +hit > 0) sel = +hit;
-    if (sel < 1 || !spots[sel]) return;
+    if (hit) sel = +hit;
+    if (!spots[sel]) return;
+    if (sel === 0) { render(); return; } // spot 1 = fixed reference
     const [x, z] = toPlan(e);
     drag = { x, z, dx: spots[sel].dx, dz: spots[sel].dz, start: spots.map((s) => [s.dx, s.dz]) };
     edits++;
@@ -226,6 +277,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): voi
   const end = () => {
     if (!drag) return;
     drag = null;
+    if (sel === 0) return;
     const s = spots[sel];
     const grp = groupOf(sel);
     const moving = grp.includes(0) ? [sel] : grp;

@@ -69,6 +69,8 @@ export function fixCornerOrder(poly: Vec2[]): Vec2[] {
 }
 
 const squaredCache = new WeakMap<RoomJson, Vec2[]>();
+/** Outline of a spot as drawn/merged (corner order fixed, walls squared), in the spot's own frame. */
+export const spotOutline = (room: RoomJson): Vec2[] => squared(room);
 /** Spot outline with every wall made horizontal/vertical (general layouts can have slanted pieces), in the
  * spot's own frame (squareUp may shift the polygon, so it is shifted back to keep the camera in place). */
 function squared(room: RoomJson): Vec2[] {
