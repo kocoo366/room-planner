@@ -20,7 +20,8 @@ import numpy as np
 MODEL_ID = 'microsoft/moge-2-vitl-normal'
 N_VIEWS, VIEW_PX, FOV = 8, 640, 90.0
 BAND = (1.6, 2.4)  # m above the floor
-SEARCH = (-0.5, 4.0)  # m: how far a wall may move inward / outward
+SEARCH = (-0.5, 6.0)  # m: how far a wall may move inward / outward (8 m reached the lounge through an arm's open end)
+MIN_MOVE = 0.3  # m: smaller moves are noise; HorizonNet is within ~3 % in closed rooms (meeting room)
 MIN_POINTS = 200
 
 _model = None
@@ -57,6 +58,25 @@ def _views(pano_rgb):
         yield cv2.remap(pano_rgb, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP), (R, U, F)
 
 
+def floor_scale(ys, cam_h, log=print):
+    """Scale that puts the floor at the known camera height. Horizontal layers show up as peaks of the height
+    histogram (floor, table tops, seats); the floor is the peak closest to the camera height in the model's own
+    metric units (MoGe-2 was within 3 % on the 360 photos). 12/21: the meeting-room table (0.7 m below the
+    camera) was taken as the floor -> room 2x too big."""
+    hist, edges = np.histogram(ys[(ys < -0.3) & (ys > -3 * cam_h)], bins=np.arange(-3 * cam_h, -0.3, 0.02))
+    if hist.sum() == 0:
+        return 1.0
+    sm = np.convolve(hist, np.ones(3) / 3, mode='same')
+    peaks = [i for i in range(1, len(sm) - 1) if sm[i] >= sm[i - 1] and sm[i] >= sm[i + 1] and sm[i] >= 0.1 * sm.max()]
+    cands = [-(edges[i] + 0.01) for i in peaks]
+    best = min(cands, key=lambda d: abs(np.log(d / cam_h)), default=None)
+    if best is None or abs(np.log(best / cam_h)) > np.log(1.3):
+        log(f'  depth: no floor layer near {cam_h} m (candidates {np.round(cands, 2).tolist()}) -> model scale kept')
+        return 1.0
+    log(f'  depth: floor layers {np.round(cands, 2).tolist()} m -> floor {best:.3f} m (tripod {cam_h}) -> scale x{cam_h / best:.3f}')
+    return cam_h / best
+
+
 def measure(pano_bgr, room, log=print):
     """Metric points of the pano in the room's plan frame. Scale fixed by the known camera height."""
     import torch
@@ -74,11 +94,7 @@ def measure(pano_bgr, room, log=print):
         p = o['points'].float().cpu().numpy()[o['mask'].cpu().numpy().astype(bool)]  # OpenCV camera axes
         pts.append(p[:, 0:1] * R + (-p[:, 1:2]) * U + p[:, 2:3] * F)
     P = np.concatenate(pts)
-    ys = P[:, 1]
-    hist, edges = np.histogram(ys[ys < np.percentile(ys, 30)], bins=200)
-    floor_y = edges[np.argmax(hist)] + (edges[1] - edges[0]) / 2
-    s = cam[1] / -floor_y
-    log(f'  depth: model floor {-floor_y:.3f} m below camera (tripod {cam[1]}) -> scale x{s:.3f}')
+    s = floor_scale(P[:, 1], cam[1], log)
     P = P * s
     a = np.arctan2(P[:, 0], P[:, 2]) + yaw0  # pano lon -> plan angle
     r = np.hypot(P[:, 0], P[:, 2])
@@ -113,7 +129,7 @@ def correct(room, pts, log=print):
         if cnt >= MIN_POINTS:
             hb, e = np.histogram(d[keep], bins=np.arange(SEARCH[0], SEARCH[1] + 0.05, 0.05))
             j = int(np.argmax(hb))
-            if hb[j] >= MIN_POINTS // 4:
+            if hb[j] >= MIN_POINTS // 4 and abs(e[j] + 0.025) >= MIN_MOVE:
                 shift = float(e[j] + 0.025)
         walls.append((vertical, c + out * shift))
         report.append({'wall': i, 'axis': 'x' if vertical else 'z', 'from': round(c, 3), 'to': round(c + out * shift, 3),

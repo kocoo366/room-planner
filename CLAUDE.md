@@ -263,6 +263,8 @@ Cutlines:
 
 - 12/21 MoGe-2 trial (CPU, ~22 s per 640 px view, 8 views per pano; local worker stopped meanwhile: RAM commit nearly full because of 2 qemu VMs ~11 GB not ours): lounge main-room photo 006, points rescaled by tripod height (MoGe floor 1.421 m vs 1.4 -> its own metric scale is ~2% off). Wall evidence at 1.6-2.4 m height: window wall 5.15 m + kitchen wall 3.85-4.35 m -> width ~9.2 m vs laser 9.6 (-4%); length ~18.2 vs 18.4 (-1%). HorizonNet same photo 6.5 x 14.5 (bench edge / counter read as walls). MoGe sees past built-ins -> promising as per-wall distance correction.
 
+- 12/21 depth_check Colab batch v1 (13 spots): meeting room broke (8.7 x 7.4) because the floor-scale step took the meeting table (0.7 m below camera) as the floor -> scale x2. Fixed: floor = horizontal layer closest to the tripod height in the model's own metric units (MoGe within 3 % on all photos), else keep model scale; walls move only >= 0.3 m; search up to 6 m (8 m pushed an arm's open end into the lounge). Cached-point check: meeting 4.40 x 3.66 kept, main room 2-1 5.22 x 11.37 -> 9.08 x 17.45 (truth 9.6 x 18.4), arm B 1.80 x 10.95 -> 1.87 x 12.72 (open end still too long). Needs Colab re-run for the full table.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
