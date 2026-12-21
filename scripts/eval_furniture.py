@@ -200,8 +200,8 @@ def generate(subset, outdir, hf_token=None):
     from PIL import Image
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'worker'))
     from pipelines import trellis_setup, furniture3d
-    import o_voxel
     pipe = trellis_setup.prepare(hf_token or os.environ.get('HF_TOKEN'))
+    import o_voxel  # only importable after prepare() restores/builds the TRELLIS extensions
     furniture3d.setup(pipe)
     os.makedirs(outdir, exist_ok=True)
     log_path = os.path.join(outdir, 'gen.json')
