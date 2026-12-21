@@ -2,10 +2,11 @@
 
 **URL:** https://kocoo366.github.io/room-planner/ . The header shows the commit (`v<sha>`), so you can confirm the deployed version.
 **Devices:**
-- TABWEE T20 tablet, browser (viewer and editor).
 - Insta360 X4 Air on a 1.4 m tripod (room capture).
-- PC (import program + room worker).
-- Colab free T4 (furniture 3D).
+- Laptop/PC: browser for the app, import program, room worker.
+- Phone or PC (furniture photos).
+- Colab free T4 (furniture 3D, depth check).
+- The tablet (T20) was dropped on 12/21. The app still opens there, and its guided capture is kept as a secondary path.
 
 ## Core value
 No floor plan and no tape measure: capture the room, photograph the furniture, place it in 3D.

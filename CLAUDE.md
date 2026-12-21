@@ -13,7 +13,7 @@ Talk to user in Korean. Solo dev, ≤2h/day incl. weekends, Claude usage-capped.
 
 ## 1. Product
 Web app. Tablet captures room (360°) → auto room model; photo of furniture → 3D; place furniture in 3D editor. Core value: "no floor plan, no tape measure, just capture".
-Device: TABWEE T20 Android tablet (Unisoc T606, 8GB, 8MP, NO ARCore, weak GPU) via browser. Heavy compute on Colab only.
+Device: TABWEE T20 Android tablet (Unisoc T606, 8GB, 8MP, NO ARCore, weak GPU) via browser. Heavy compute on Colab only. (12/21: tablet dropped -> 360 camera + any browser, see section 9.)
 Env: Windows 11 Home, `C:\dev`, tools: Claude Code (Python/server) + Antigravity (UI).
 
 ## 2. Flow
@@ -163,6 +163,7 @@ Cutlines:
   - D5 import program B: camera USB "file transfer" -> program detects new JPGs on a DCIM drive -> groups into room/spots -> upload + job. D6 T20 = viewer if the Insta360 app is too slow there.
   - Contract additions (allowed): room_layout params tripod_height_m, spot list; room.json texture.panoramas[] {path, camera_position}; furniture3d params views[].
 - 12/21 MoGe-2 (C2, user OK): weights moved to microsoft/moge-2-vitl-normal and relicensed CC BY-NC-SA 4.0 (non-commercial; code stays MIT) -> section 3 "MoGe-2 (MIT)" no longer true. User decision: use for this non-commercial project only, as a separate swappable module (one file returns wall distances), weights downloaded at run time (never in the repo); replace before any commercial use. Trial first (lounge main room vs laser 9.6 m window glass -> kitchen cabinets), wire in only if it helps.
+- 12/21 TABLET DROPPED (user decision): room capture = Insta360 X4 Air on a tripod + PC import; viewing/editing/layout = any browser (demo on a laptop); furniture photos = phone or file upload. T20 no longer required (weak-GPU risk with 6-pano shell, saves 12/23 integration time). Tablet capture code (guided capture, accelerometer) stays as a secondary path; its results stay in eval as comparison. R5/R10 T20 checks become optional.
 
 ## 10. Progress log (append: date (Txx) / done / left / next / blocked)
 - 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.
@@ -264,6 +265,8 @@ Cutlines:
 - 12/21 MoGe-2 trial (CPU, ~22 s per 640 px view, 8 views per pano; local worker stopped meanwhile: RAM commit nearly full because of 2 qemu VMs ~11 GB not ours): lounge main-room photo 006, points rescaled by tripod height (MoGe floor 1.421 m vs 1.4 -> its own metric scale is ~2% off). Wall evidence at 1.6-2.4 m height: window wall 5.15 m + kitchen wall 3.85-4.35 m -> width ~9.2 m vs laser 9.6 (-4%); length ~18.2 vs 18.4 (-1%). HorizonNet same photo 6.5 x 14.5 (bench edge / counter read as walls). MoGe sees past built-ins -> promising as per-wall distance correction.
 
 - 12/21 depth_check Colab batch v1 (13 spots): meeting room broke (8.7 x 7.4) because the floor-scale step took the meeting table (0.7 m below camera) as the floor -> scale x2. Fixed: floor = horizontal layer closest to the tripod height in the model's own metric units (MoGe within 3 % on all photos), else keep model scale; walls move only >= 0.3 m; search up to 6 m (8 m pushed an arm's open end into the lounge). Cached-point check: meeting 4.40 x 3.66 kept, main room 2-1 5.22 x 11.37 -> 9.08 x 17.45 (truth 9.6 x 18.4), arm B 1.80 x 10.95 -> 1.87 x 12.72 (open end still too long). Needs Colab re-run for the full table.
+
+- 12/21 depth_check Colab batch v2 (rules: floor layer, >= 0.3 m, 6 m): lounge main room fixed (13:03 spot 1 8.88 x 17.82, 2-1 17.75 x 9.23, 2-2 7.2 x 18.02 vs 9.6 x 18.4) but meeting room spots 2/3 got worse (4.34 x 3.27, 4.06 x 4.17: 0.34 m inward / 0.52 m outward moves), arm open ends longer (up to 17.6). Rule v3: walls move only outward, >= 0.6 m, and only when the outer wall evidence beats the evidence at the current wall by 1.5x (meeting room glass wall: the corridor behind it must not win). Cached check: meeting 4.39 x 3.65 (unchanged), main 2-1 17.55 x 9.08. Tablet dropped (section 9).
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login

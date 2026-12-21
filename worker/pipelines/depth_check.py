@@ -20,8 +20,10 @@ import numpy as np
 MODEL_ID = 'microsoft/moge-2-vitl-normal'
 N_VIEWS, VIEW_PX, FOV = 8, 640, 90.0
 BAND = (1.6, 2.4)  # m above the floor
-SEARCH = (-0.5, 6.0)  # m: how far a wall may move inward / outward (8 m reached the lounge through an arm's open end)
-MIN_MOVE = 0.3  # m: smaller moves are noise; HorizonNet is within ~3 % in closed rooms (meeting room)
+SEARCH = (-0.5, 6.0)  # m: evidence window; walls only move OUTWARD (built-ins stand in front of the real wall); 8 m reached the lounge through an arm's open end
+NEAR = 0.3  # m: evidence within this of the HorizonNet wall = a real wall is already there
+WIN = 1.5  # move only if the outer wall evidence beats the evidence at the current wall by this factor
+MIN_MOVE = 0.6  # m: 12/21 Colab batch: in the meeting room 0.3-0.5 m moves (in and out) made it worse; lounge moves were 1-6 m
 MIN_POINTS = 200
 
 _model = None
@@ -128,9 +130,15 @@ def correct(room, pts, log=print):
         cnt = int(keep.sum())
         if cnt >= MIN_POINTS:
             hb, e = np.histogram(d[keep], bins=np.arange(SEARCH[0], SEARCH[1] + 0.05, 0.05))
-            j = int(np.argmax(hb))
-            if hb[j] >= MIN_POINTS // 4 and abs(e[j] + 0.025) >= MIN_MOVE:
-                shift = float(e[j] + 0.025)
+            mid = e[:-1] + 0.025
+            near = hb[np.abs(mid) <= NEAR].max(initial=0)
+            far_bins = np.where(mid >= MIN_MOVE)[0]
+            if len(far_bins):
+                j = far_bins[int(np.argmax(hb[far_bins]))]
+                # glass walls: a real wall at the current place (meeting room) must not lose to the corridor
+                # seen through the glass -> the outer evidence has to be clearly stronger
+                if hb[j] >= MIN_POINTS // 4 and hb[j] > WIN * near:
+                    shift = float(mid[j])
         walls.append((vertical, c + out * shift))
         report.append({'wall': i, 'axis': 'x' if vertical else 'z', 'from': round(c, 3), 'to': round(c + out * shift, 3),
                        'shift_m': round(shift, 3), 'points': cnt})
