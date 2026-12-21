@@ -38,7 +38,7 @@ Models (licenses verified):
 - BiRefNet (MIT) bg removal
 - TRELLIS.2 microsoft/TRELLIS.2-4B (MIT) image→3D. DINOv3 conditioner may be HF-gated (R3). T4 OOM → low-vram mode / res 512.
 - HorizonNet (MIT, pretrained) layout, input equirect 1024×512
-- Could: MoGe-2 (MIT) 3rd scale cue; Gemini Flash free tier (text only)
+- Could: MoGe-2 (code MIT, weights CC BY-NC-SA 4.0 since 12/21 -> non-commercial only, see section 9) 3rd scale cue; Gemini Flash free tier (text only)
 - BANNED: Hunyuan3D (license excludes Korea), Depth Pro (research only), Pixal3D (unclear license)
 
 Coordinates: meters, Y-up, right-handed (glTF/Three). Floor y=0. Plan coords (x,z), floor polygon CCW from top. 048 (Z-up) → three = (x, z, -y). Furniture GLB: bbox bottom-center at origin, per-axis scale to dims (w=x, d=z, h=y), front = +z. Rotation: y only (`rotation_y_deg`).
@@ -162,6 +162,7 @@ Cutlines:
   - D4 Insta360 SDK kept outside the public repo (C:/dev/_ext/insta360-sdk), path via gitignored config; SDK work after deadline.
   - D5 import program B: camera USB "file transfer" -> program detects new JPGs on a DCIM drive -> groups into room/spots -> upload + job. D6 T20 = viewer if the Insta360 app is too slow there.
   - Contract additions (allowed): room_layout params tripod_height_m, spot list; room.json texture.panoramas[] {path, camera_position}; furniture3d params views[].
+- 12/21 MoGe-2 (C2, user OK): weights moved to microsoft/moge-2-vitl-normal and relicensed CC BY-NC-SA 4.0 (non-commercial; code stays MIT) -> section 3 "MoGe-2 (MIT)" no longer true. User decision: use for this non-commercial project only, as a separate swappable module (one file returns wall distances), weights downloaded at run time (never in the repo); replace before any commercial use. Trial first (lounge main room vs laser 9.6 m window glass -> kitchen cabinets), wire in only if it helps.
 
 ## 10. Progress log (append: date (Txx) / done / left / next / blocked)
 - 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.
@@ -259,6 +260,8 @@ Cutlines:
 - 12/21 lounge main room truth 9.6 x 18.4 = handheld laser (user) -> auto main-room size ~0.6x is a real error (open: far walls compressed? to investigate). Merge UI (user: could not tell rectangles apart or their facing): list grouped by rectangle ("사각형 r", spots r-1/r-2, one colour per rectangle, rectangle 1 = fixed reference), each rectangle shows its 360 photo unfolded on its plan (web/src/room/spot-photo.ts: floor from above inside, walls folded outward in a 1.6 m band) so windows/doors show which side is which; chosen rectangle opaque, others faint.
 
 - 12/21 user saved the U lounge merge (room f2803d67, 6 spots, manual placement = answer key). Bug: textured shell took max 4 panos -> photos 5-6 (arm B) missing, its walls painted from far cameras ("room photo looks strange") -> MAX_PANOS 8, shader samplers generated. Arm B photos disagree in length (8.72 vs 10.95: the open end into the lounge is read at different depths).
+
+- 12/21 MoGe-2 trial (CPU, ~22 s per 640 px view, 8 views per pano; local worker stopped meanwhile: RAM commit nearly full because of 2 qemu VMs ~11 GB not ours): lounge main-room photo 006, points rescaled by tripod height (MoGe floor 1.421 m vs 1.4 -> its own metric scale is ~2% off). Wall evidence at 1.6-2.4 m height: window wall 5.15 m + kitchen wall 3.85-4.35 m -> width ~9.2 m vs laser 9.6 (-4%); length ~18.2 vs 18.4 (-1%). HorizonNet same photo 6.5 x 14.5 (bench edge / counter read as walls). MoGe sees past built-ins -> promising as per-wall distance correction.
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
