@@ -10,7 +10,7 @@ import {
   squareUp,
   setWallLength, signedArea, splitWall, wallEnds, wallLength, type RoomJson, type Vec2,
 } from './model';
-import { buildShell, disposeGroup, loadPanoViews, roomCenter, type PanoView } from './shell';
+import { buildShell, disposeGroup, loadPanoViews, onePerRect, roomCenter, type PanoView } from './shell';
 import { outputUrl } from '../api/client';
 import { openMerge } from './merge-ui';
 
@@ -369,10 +369,8 @@ export function mountRoomEditor(root: HTMLElement): { refresh: () => void } {
     const pp = room ? loadPanoViews(room, outputUrl) : null;
     pp?.then((v) => {
       if (current !== row) return;
-      // merged room: photos from several spots do not line up from outside -> plain walls here
-      // (the layout tab shows each spot's photo from inside)
-      if (v.length > 1) return;
-      panoViews = v;
+      // merged room: one photo per captured rectangle (two photos of one rectangle double the furniture)
+      panoViews = onePerRect(v);
       panoBtn.style.display = '';
       update3d();
     }).catch(() => (status.textContent = '방 사진(파노라마)을 불러오지 못했어요.'));

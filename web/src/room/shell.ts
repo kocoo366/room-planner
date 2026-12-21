@@ -6,6 +6,7 @@ export interface PanoView {
   tex: THREE.Texture;
   cam: [number, number, number];
   fwd: [number, number];
+  rect?: number | null;
 }
 
 export interface ShellOptions {
@@ -108,10 +109,10 @@ function panoMaterial(views: PanoView[], inward: number, fallback: number, tint 
 }
 
 /** Pano entries of a room: texture.panoramas[] (merged spots) or the single texture.panorama_path. */
-export function panoRefs(room: RoomJson): { path: string; cam: [number, number, number]; fwd: [number, number] }[] {
-  const t = room.texture as (RoomJson['texture'] & { panoramas?: { path: string; camera_position: [number, number, number]; pano_forward?: [number, number] }[] }) | undefined;
+export function panoRefs(room: RoomJson): { path: string; cam: [number, number, number]; fwd: [number, number]; rect?: number | null }[] {
+  const t = room.texture as (RoomJson['texture'] & { panoramas?: { path: string; camera_position: [number, number, number]; pano_forward?: [number, number]; rect?: number | null }[] }) | undefined;
   if (!t) return [];
-  if (t.panoramas?.length) return t.panoramas.filter((p) => p.path).map((p) => ({ path: p.path, cam: p.camera_position, fwd: p.pano_forward ?? [0, -1] }));
+  if (t.panoramas?.length) return t.panoramas.filter((p) => p.path).map((p) => ({ path: p.path, cam: p.camera_position, fwd: p.pano_forward ?? [0, -1], rect: p.rect ?? null }));
   return t.panorama_path ? [{ path: t.panorama_path, cam: t.camera_position, fwd: t.pano_forward ?? [0, -1] }] : [];
 }
 
@@ -138,7 +139,22 @@ export function loadPano(url: string | null): Promise<THREE.Texture> | null {
 export function loadPanoViews(room: RoomJson, url: (path: string) => string): Promise<PanoView[]> | null {
   const refs = panoRefs(room);
   if (!refs.length) return null;
-  return Promise.all(refs.map((r) => loadPano(url(r.path))!.then((tex) => ({ tex, cam: r.cam, fwd: r.fwd }))));
+  return Promise.all(refs.map((r) => loadPano(url(r.path))!.then((tex) => ({ tex, cam: r.cam, fwd: r.fwd, rect: r.rect ?? null }))));
+}
+
+/**
+ * Outside view of a merged room: one photo per captured rectangle. Two photos of the same rectangle are
+ * placed only roughly, so both painting the same floor doubles the carpet / table. Photos without a
+ * rectangle are all kept.
+ */
+export function onePerRect(views: PanoView[]): PanoView[] {
+  const seen = new Set<number>();
+  return views.filter((v) => {
+    if (v.rect == null) return true;
+    if (seen.has(v.rect)) return false;
+    seen.add(v.rect);
+    return true;
+  });
 }
 
 /** One camera per wall: the nearest to the wall's middle on its interior side, so a wall is never split

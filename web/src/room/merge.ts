@@ -18,6 +18,8 @@ export interface PanoRef {
   path: string;
   camera_position: [number, number, number];
   pano_forward: Vec2;
+  /** which captured rectangle the photo belongs to (import_360 --per-rect), null if unknown */
+  rect?: number | null;
 }
 
 /** Plan angle of a direction (x, z): atan2(x, -z), the worker's lon convention. */
@@ -465,6 +467,7 @@ export function mergeSpots(spots: Spot[]): RoomJson {
     path: s.room.texture?.panorama_path ?? '',
     camera_position: [round(P[i].cam[0] - mx), P[i].cam[1], round(P[i].cam[2] - mz)],
     pano_forward: [round(P[i].fwd[0], 4), round(P[i].fwd[1], 4)],
+    rect: rectOf(s),
   }));
   const base = spots[0].room;
   const H = spots.reduce((a, s) => a + s.room.ceiling_height, 0) / spots.length;

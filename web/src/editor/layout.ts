@@ -8,7 +8,7 @@ import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
 import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
-import { buildShell, disposeGroup, loadPanoViews, panoRefs, roomCenter, type PanoView } from '../room/shell';
+import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
 
@@ -361,11 +361,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
       scene.remove(shell);
       disposeGroup(shell);
     }
-    // merged room (several photos): the spots' positions are only roughly right, so photos painted from
-    // outside overlap and smear. Show the photo only from inside, one spot's photo at a time (seen from its
-    // own capture point it is undistorted); outside = plain walls.
+    // merged room (several photos): the spots' positions are only roughly right. Inside view = that spot's
+    // photo only (undistorted from its capture point); outside = one photo per captured rectangle.
     const multi = (panoViews?.length ?? 0) > 1;
-    const views = !panoOn || !panoViews ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : null;
+    const views = !panoOn || !panoViews ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : onePerRect(panoViews);
     shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
     if (shell) scene.add(shell);
     render();
@@ -397,9 +396,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement): {
     loadPanoViews(r.room, outputUrl)?.then((v) => {
       if (room !== r) return;
       panoViews = v;
-      panoBtn.style.display = v.length > 1 ? 'none' : '';
+      panoBtn.style.display = '';
       insideBtn.style.display = '';
-      if (v.length > 1) insideBtn.title = '여러 장을 합친 방은 방 안에서 볼 때만 사진이 보여요';
       rebuildShell();
     }).catch(() => {});
     layouts = await listLayouts(r.id);
