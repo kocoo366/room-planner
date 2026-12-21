@@ -11,6 +11,16 @@ $HNetCommit = '43b7fdea131e306f781a57b5476dd37390040fa5'
 
 function Step($t) { Write-Host "`n=== $t ===" -ForegroundColor Cyan }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+function Pip-Retry([string[]]$pipArgs) {
+    # big wheels (torch ~2.5 GB) can break on a shaky connection (SSL bad record mac) -> retry
+    for ($i = 1; $i -le 4; $i++) {
+        & $Py -m pip install --retries 10 --timeout 120 @pipArgs
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Write-Warning "pip failed (try $i of 4), retrying in 10 s..."
+        Start-Sleep -Seconds 10
+    }
+    return $false
+}
 function Cuda-Ok { try { return ((& $Py -c "import torch; print(torch.cuda.is_available())" 2>$null) -eq 'True') } catch { return $false } }
 function Ensure-Tool($cmd, $wingetId) {
     if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
@@ -39,14 +49,14 @@ if (-not (Test-Path $Py)) { & py -3.12 -m venv .venv }
 Step '3/7 PyTorch with CUDA'
 if (-not (Cuda-Ok)) {
     foreach ($idx in 'cu126', 'cu128', 'cu124') {
-        & $Py -m pip install -q torch torchvision --index-url "https://download.pytorch.org/whl/$idx"
+        [void](Pip-Retry @('torch', 'torchvision', '--index-url', "https://download.pytorch.org/whl/$idx"))
         if (Cuda-Ok) { break }
     }
 }
 & $Py -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
 
 Step '4/7 Worker packages + MoGe-2 (weights CC BY-NC-SA 4.0: non-commercial)'
-& $Py -m pip install -q -r worker\requirements.txt -r worker\requirements-local.txt
+if (-not (Pip-Retry @('-q', '-r', 'worker\requirements.txt', '-r', 'worker\requirements-local.txt'))) { throw 'package install failed: check the connection and run the script again' }
 & $Py -m pip install -q --no-deps 'git+https://github.com/microsoft/MoGe.git' `
     'utils3d_moge @ git+https://github.com/EasternJournalist/utils3d-moge.git@62f09d58509485564e24d5d9f6aac9ee9ebc0c37' `
     'pipeline @ git+https://github.com/EasternJournalist/pipeline.git@1c511390d90226c00c101f34b84df26a0f8789b4'
