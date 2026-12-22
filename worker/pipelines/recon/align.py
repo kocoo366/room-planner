@@ -1,0 +1,127 @@
+"""SfM model -> room plan: up, scale (tripod height), and each spot's quarter turns + shift for the merge.
+
+Plan angle convention (web merge.ts / worker): alpha(d) = atan2(d.x, -d.z); pano lon 0 = texture.pano_forward,
+lon grows to the right. Rig (cubemap.py): lon = atan2(x, z), so "right" of forward z is z x up.
+"""
+import math
+import os
+
+import numpy as np
+
+
+def _unit(v):
+    return v / (np.linalg.norm(v) + 1e-12)
+
+
+def _wrap(a):
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def fetch_rooms(ids: list[str]) -> dict:
+    if not ids:
+        return {}
+    env = {}
+    p = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'web', '.env')
+    for line in open(p, encoding='utf-8'):
+        if '=' in line and not line.startswith('#'):
+            k, v = line.strip().split('=', 1)
+            env[k] = v.strip('"\'')
+    from supabase import create_client
+    sb = create_client(env['VITE_SUPABASE_URL'], env['VITE_SUPABASE_ANON_KEY'])
+    rows = sb.table('rooms').select('id,name,room').in_('id', ids).execute().data
+    return {r['id']: r['room'] for r in rows}
+
+
+def layers(h: np.ndarray, below: float):
+    """(floor, ceiling) heights from sparse points inside the room footprint (heights along up).
+    Ceiling = the dominant layer above the cameras (tile/plain ceilings still give many points).
+    Floor = the LOWEST local peak under the cameras with >= 0.3 % of the points: desk tops make a much
+    bigger layer (12/22 CEO office: desks 1546 pts vs floor 182), so "biggest layer below" is wrong."""
+    above = h[h > below]
+    if len(above) < 50 or (h < below).sum() < 50:
+        return None, None
+    c_cnt, c_ed = np.histogram(above, 40)
+    ceil = float(np.median(above[(above >= c_ed[c_cnt.argmax()]) & (above < c_ed[c_cnt.argmax() + 1])]))
+    span = ceil - np.percentile(h, 0.2)
+    bw = span / 80
+    lo = np.percentile(h, 0.2)
+    edges = np.arange(lo, below, bw)
+    cnt, _ = np.histogram(h, edges)
+    sm = np.convolve(cnt, [1, 1, 1], 'same')
+    need = max(20, 0.003 * len(h))
+    for i in range(1, len(sm) - 1):
+        if sm[i] >= need and sm[i] >= sm[i - 1] and sm[i] >= sm[i + 1]:
+            sel = h[(h >= edges[i - 1]) & (h < edges[i + 2])]
+            return float(np.median(sel)), ceil
+    return None, ceil
+
+
+def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], tripod: float, room_ids: list[str]) -> dict:
+    vids = [v for v in video if v in poses]
+    up = _unit(sum(poses[v][0].T @ np.array([0.0, -1.0, 0.0]) for v in vids))
+    tilt = [math.degrees(math.acos(np.clip(poses[v][0].T @ np.array([0.0, -1.0, 0.0]) @ up, -1, 1))) for v in vids]
+    out = {'up_spread_deg': {'median': round(float(np.median(tilt)), 2), 'max': round(float(np.max(tilt)), 2)}}
+
+    reg = [s for s in spots if s in poses]
+    if not reg:
+        out['error'] = 'no spot registered'
+        return out
+    e1 = _unit(np.cross(up, np.array([1.0, 0.0, 0.0])) if abs(up[0]) < 0.9 else np.cross(up, np.array([0.0, 0.0, 1.0])))
+    e2 = np.cross(e1, up)
+    horiz = lambda c: np.array([c @ e1, c @ e2])  # noqa: E731
+    # points inside the walked area (+1 unit): drops the view through the windows
+    hc = np.array([horiz(poses[v][1]) for v in vids] + [horiz(poses[s][1]) for s in reg])
+    hp = points[:, :3] @ np.stack([e1, e2], 1)
+    inb = np.all((hp > hc.min(0) - 1) & (hp < hc.max(0) + 1), 1)
+    h_pts = points[inb, :3] @ up
+    cam_h = {s: float(poses[s][1] @ up) for s in reg}
+    floor, ceil = layers(h_pts, min(cam_h.values()))
+    if floor is None:
+        out['error'] = 'floor not found'
+        return out
+    scales = {s: tripod / (cam_h[s] - floor) for s in reg}  # metres per SfM unit
+    scale = float(np.median(list(scales.values())))
+    out['scale_m_per_unit'] = round(scale, 4)
+    out['scale_spread_pct'] = round(100 * (max(scales.values()) - min(scales.values())) / scale, 1)
+    out['ceiling_m'] = round((ceil - floor) * scale, 3)
+    out['video_camera_height_m'] = round(float(np.median([poses[v][1] @ up for v in vids]) - floor) * scale, 2)
+    phi = lambda w: math.degrees(math.atan2(w @ e2, w @ e1))  # noqa: E731
+    theta = {s: phi(poses[s][0].T @ np.array([0.0, 0.0, 1.0])) for s in reg}
+
+    rooms = fetch_rooms(room_ids) if room_ids else {}
+    by_spot = dict(zip(spots, room_ids))
+    ref = next((s for s in reg if by_spot.get(s) in rooms), None)
+    spot_out = {}
+    for s in reg:
+        d = (horiz(poses[s][1]) - horiz(poses[reg[0]][1])) * scale
+        spot_out[s] = {'height_units': round(cam_h[s] - floor, 4), 'scale': round(scales[s], 4),
+                       'heading_deg': round(theta[s], 2), 'offset_from_first_m': [round(float(v), 3) for v in d]}
+    if ref:
+        rr = rooms[by_spot[ref]]
+        fr = rr['texture']['pano_forward']
+        beta_r = math.degrees(math.atan2(fr[0], -fr[1]))
+        cr = rr['texture']['camera_position']
+        for s in reg:
+            rm = rooms.get(by_spot.get(s))
+            if rm is None:
+                continue
+            f = rm['texture']['pano_forward']
+            beta = math.degrees(math.atan2(f[0], -f[1]))
+            turn = _wrap(theta[s] - theta[ref] + beta_r - beta)
+            k = int(round(turn / 90.0)) % 4
+            # spot camera in the reference plan: world offset -> plan direction alpha_r = phi - theta_r + beta_r
+            dw = (horiz(poses[s][1]) - horiz(poses[ref][1])) * scale
+            a = math.radians(math.degrees(math.atan2(dw[1], dw[0])) - theta[ref] + beta_r)
+            dist = float(np.hypot(*dw))
+            target = (cr[0] + dist * math.sin(a), cr[2] - dist * math.cos(a))
+            c = rm['texture']['camera_position']
+            x, z = c[0], c[2]
+            for _ in range(k):
+                x, z = -z, x
+            spot_out[s].update({'room_id': by_spot[s], 'k': k, 'turn_deg': round(turn, 2),
+                                'turn_residual_deg': round(_wrap(turn - 90 * k), 2),
+                                'dx': round(target[0] - x, 3), 'dz': round(target[1] - z, 3),
+                                'camera_in_ref_plan': [round(target[0], 3), round(target[1], 3)]})
+        out['reference_spot'] = ref
+    out['spots'] = spot_out
+    return out

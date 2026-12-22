@@ -1,0 +1,67 @@
+"""P1: one walk-through 360 video + the space's tripod photos -> COLMAP model -> spot poses (room plan).
+
+  python scripts/recon_360_video.py --tag ceo --video C:/dev/insta360/대표이사실_01.mp4 \
+      --spots C:/dev/insta360/IMG_..._020.jpg ... [--rooms <room_id per spot>]
+
+Results stay in RP_RECON_DIR/<tag>/ (default C:/dev/rp-data/recon); each step resumes from what exists.
+Behind RECON_ENABLED (docs/room-planner-3dgs-sfm-guide.md); the demo path does not use it.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'worker'))
+from pipelines.recon import align, sfm  # noqa: E402
+
+EXT = 'C:/dev/_ext'
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--tag', required=True)
+    ap.add_argument('--video', required=True)
+    ap.add_argument('--spots', nargs='*', default=[])
+    ap.add_argument('--rooms', nargs='*', default=[], help='room id per spot (same order), to compare/align')
+    ap.add_argument('--fps', type=float, default=3.0)
+    ap.add_argument('--face', type=int, default=768)
+    ap.add_argument('--tripod', type=float, default=float(os.environ.get('TRIPOD_HEIGHT_M', 1.4)))
+    a = ap.parse_args()
+
+    ffmpeg = os.environ.get('FFMPEG_EXE', f'{EXT}/ffmpeg/bin/ffmpeg.exe')
+    colmap = os.environ.get('COLMAP_EXE', f'{EXT}/colmap/bin/colmap.exe')
+    work = os.path.join(os.environ.get('RP_RECON_DIR', 'C:/dev/rp-data/recon'), a.tag)
+    os.makedirs(work, exist_ok=True)
+    log = open(os.path.join(work, 'recon.log'), 'a', encoding='utf-8')
+    t0 = time.time()
+
+    frames_dir = os.path.join(work, 'frames')
+    video = sfm.extract_frames(ffmpeg, a.video, frames_dir, a.fps, 3072, log)
+    print(f'frames: {len(video)} sharp ({time.time() - t0:.0f} s)', flush=True)
+    spot_names = [f's{os.path.splitext(os.path.basename(p))[0].split("_")[-1]}' for p in a.spots]
+    paths = {os.path.splitext(n)[0]: os.path.join(frames_dir, n) for n in video}
+    paths.update(dict(zip(spot_names, a.spots)))
+    sfm.write_faces(paths, os.path.join(work, 'images'), a.face)
+    print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
+
+    vids = [os.path.splitext(n)[0] for n in video]
+    rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log)
+    images = sfm.read_images(rec['model_txt'])
+    poses = sfm.frame_poses(images)
+    reg_v = sum(1 for v in vids if v in poses)
+    reg_s = [s for s in spot_names if s in poses]
+    print(f'models: {rec["models"]}, video frames registered {reg_v}/{len(vids)}, spots {len(reg_s)}/{len(spot_names)}'
+          f', times {rec["times"]} ({time.time() - t0:.0f} s)', flush=True)
+
+    res = align.solve(poses, sfm.read_points(rec['model_txt']), vids, spot_names, a.tripod, a.rooms)
+    res.update({'video': os.path.basename(a.video), 'frames': len(vids), 'frames_registered': reg_v,
+                'spots_registered': reg_s, 'models': rec['models'], 'times': rec['times'],
+                'seconds': round(time.time() - t0)})
+    with open(os.path.join(work, 'result.json'), 'w', encoding='utf-8') as fh:
+        json.dump(res, fh, ensure_ascii=False, indent=1)
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+
+
+if __name__ == '__main__':
+    main()

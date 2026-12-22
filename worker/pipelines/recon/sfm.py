@@ -1,0 +1,178 @@
+"""Video frames + tripod spot photos -> cubemap rig images -> COLMAP (CLI) -> poses.
+
+Spot photos join the reconstruction as extra rig frames (named s<tag>) from the start, matched against
+every other video frame, so no separate registration step is needed.
+All work stays in RP_RECON_DIR (outside the repo); nothing is uploaded.
+"""
+import json
+import os
+import subprocess
+import time
+
+import cv2
+import numpy as np
+
+from . import cubemap
+
+SIDE_PAIRS_NEAR = [(a, b) for a in range(4) for b in range(4) if (a - b) % 4 in (0, 1, 3)] + [(4, 4)]
+SIDE_PAIRS_ALL = [(a, b) for a in range(4) for b in range(4)] + [(4, 4)]
+
+
+def run(cmd: list[str], log):
+    t = time.time()
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    log.write(' '.join(cmd) + '\n' + p.stdout[-4000:] + p.stderr[-8000:] + '\n')
+    log.flush()
+    if p.returncode != 0:
+        raise RuntimeError(f'{os.path.basename(cmd[0])} {cmd[1]} failed ({p.returncode}); see log')
+    return time.time() - t
+
+
+def extract_frames(ffmpeg: str, video: str, out: str, fps: float, width: int, log) -> list[str]:
+    os.makedirs(out, exist_ok=True)
+    if not any(n.endswith('.jpg') for n in os.listdir(out)):
+        run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-i', video, '-vf', f'fps={fps},scale={width}:{width // 2}',
+             '-q:v', '2', os.path.join(out, 'v%04d.jpg')], log)
+    names = sorted(n for n in os.listdir(out) if n.endswith('.jpg'))
+    # drop blurry frames: Laplacian variance well below the local median
+    sharp = []
+    for n in names:
+        g = cv2.imread(os.path.join(out, n), cv2.IMREAD_GRAYSCALE)
+        g = cv2.resize(g, (1024, 512))[64:448]
+        sharp.append(cv2.Laplacian(g, cv2.CV_32F).var())
+    keep = []
+    for i, n in enumerate(names):
+        med = float(np.median(sharp[max(0, i - 4): i + 5]))
+        if sharp[i] >= 0.5 * med:
+            keep.append(n)
+    return keep
+
+
+def write_faces(frame_paths: dict[str, str], img_dir: str, size: int):
+    for name, path in frame_paths.items():
+        if os.path.exists(os.path.join(img_dir, 'f4', name + '.jpg')):
+            continue
+        pano = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        for k, f in enumerate(cubemap.faces(pano, size)):
+            d = os.path.join(img_dir, f'f{k}')
+            os.makedirs(d, exist_ok=True)
+            cv2.imwrite(os.path.join(d, name + '.jpg'), f, [cv2.IMWRITE_JPEG_QUALITY, 92])
+
+
+def rig_config(size: int) -> list:
+    f = size / 2.0
+    cams = []
+    for k, R in enumerate(cubemap.face_rotations()):
+        c = {'image_prefix': f'f{k}/', 'camera_model_name': 'PINHOLE', 'camera_params': [f, f, f, f]}
+        if k == 0:
+            c['ref_sensor'] = True
+        else:
+            c['cam_from_rig_rotation'] = cubemap.rotmat_to_quat(R)
+            c['cam_from_rig_translation'] = [0.0, 0.0, 0.0]
+        cams.append(c)
+    return [{'cameras': cams}]
+
+
+def pairs(video: list[str], spots: list[str], window: int, loop_step: int, spot_step: int) -> list[tuple[str, str]]:
+    out = []
+
+    def add(a, b, sides):
+        for fa, fb in sides:
+            out.append((f'f{fa}/{a}.jpg', f'f{fb}/{b}.jpg'))
+
+    for i, a in enumerate(video):
+        for b in video[i + 1: i + 1 + window]:
+            add(a, b, SIDE_PAIRS_NEAR)
+    lo = video[::loop_step]
+    for i, a in enumerate(lo):
+        for j in range(i + 1, len(lo)):
+            if (j - i) * loop_step > window:
+                add(a, lo[j], SIDE_PAIRS_ALL)
+    for s in spots:
+        for b in video[::spot_step]:
+            add(s, b, SIDE_PAIRS_ALL)
+    for i, a in enumerate(spots):
+        for b in spots[i + 1:]:
+            add(a, b, SIDE_PAIRS_ALL)
+    return out
+
+
+def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list[str], log, threads: int = -1) -> dict:
+    img = os.path.join(work, 'images')
+    db = os.path.join(work, 'database.db')
+    sparse = os.path.join(work, 'sparse')
+    times = {}
+    if not os.path.exists(os.path.join(sparse, 'done')):
+        if os.path.exists(db):
+            os.remove(db)
+        with open(os.path.join(work, 'rig.json'), 'w') as fh:
+            json.dump(rig_config(size), fh, indent=1)
+        f = size / 2.0
+        times['features'] = run([colmap, 'feature_extractor', '--database_path', db, '--image_path', img,
+                                 '--ImageReader.camera_model', 'PINHOLE', '--ImageReader.single_camera_per_folder', '1',
+                                 '--ImageReader.camera_params', f'{f},{f},{f},{f}',
+                                 '--SiftExtraction.max_num_features', '4096', '--FeatureExtraction.use_gpu', '0',
+                                 '--FeatureExtraction.num_threads', str(threads)], log)
+        times['rig'] = run([colmap, 'rig_configurator', '--database_path', db,
+                            '--rig_config_path', os.path.join(work, 'rig.json')], log)
+        pr = pairs(video, spots, window=6, loop_step=4, spot_step=2)
+        with open(os.path.join(work, 'pairs.txt'), 'w') as fh:
+            fh.writelines(f'{a} {b}\n' for a, b in pr)
+        times['pairs'] = len(pr)
+        times['matching'] = run([colmap, 'matches_importer', '--database_path', db,
+                                 '--match_list_path', os.path.join(work, 'pairs.txt'), '--match_type', 'pairs',
+                                 '--FeatureMatching.use_gpu', '0', '--FeatureMatching.num_threads', str(threads)], log)
+        os.makedirs(sparse, exist_ok=True)
+        times['mapper'] = run([colmap, 'mapper', '--database_path', db, '--image_path', img, '--output_path', sparse,
+                               '--Mapper.ba_refine_focal_length', '0', '--Mapper.ba_refine_principal_point', '0',
+                               '--Mapper.ba_refine_extra_params', '0', '--Mapper.ba_refine_sensor_from_rig', '0',
+                               '--Mapper.num_threads', str(threads)], log)
+        open(os.path.join(sparse, 'done'), 'w').close()
+    models = sorted(d for d in os.listdir(sparse) if d.isdigit())
+    best, best_n = None, -1
+    for m in models:
+        txt = os.path.join(sparse, m + '_txt')
+        if not os.path.exists(os.path.join(txt, 'images.txt')):
+            os.makedirs(txt, exist_ok=True)
+            run([colmap, 'model_converter', '--input_path', os.path.join(sparse, m), '--output_path', txt,
+                 '--output_type', 'TXT'], log)
+        n = len(read_images(txt))
+        if n > best_n:
+            best, best_n = txt, n
+    return {'model_txt': best, 'models': len(models), 'times': times}
+
+
+def read_images(txt: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """name -> (R cam_from_world, t)."""
+    out = {}
+    with open(os.path.join(txt, 'images.txt'), encoding='utf-8') as fh:
+        lines = [l for l in fh if not l.startswith('#')]
+    for i in range(0, len(lines) - 1, 2):
+        p = lines[i].split()
+        if len(p) < 10:
+            continue
+        q = [float(v) for v in p[1:5]]
+        t = np.array([float(v) for v in p[5:8]])
+        out[p[9]] = (cubemap.quat_to_rotmat(q), t)
+    return out
+
+
+def read_points(txt: str) -> np.ndarray:
+    pts = []
+    with open(os.path.join(txt, 'points3D.txt'), encoding='utf-8') as fh:
+        for l in fh:
+            if l.startswith('#'):
+                continue
+            p = l.split()
+            if len(p) > 8 and float(p[7]) < 2.0:  # reprojection error
+                pts.append([float(p[1]), float(p[2]), float(p[3]), len(p[8:]) // 2])
+    return np.array(pts)
+
+
+def frame_poses(images: dict) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """frame name -> (rig_from_world R, camera centre) from face 0 (the reference sensor)."""
+    out = {}
+    for name, (R, t) in images.items():
+        if name.startswith('f0/'):
+            out[name[3:-4]] = (R, -R.T @ t)
+    return out
