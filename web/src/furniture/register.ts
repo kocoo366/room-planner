@@ -4,6 +4,7 @@ import { newFolderId, uploadInputs } from '../api/upload';
 import { fileButton, h } from '../shared/dom';
 import { CATEGORIES, defaultDims, type Category, type Dims } from '../shared/furniture-defaults';
 import { shrinkPhoto, type Shrunk } from '../shared/image';
+import { openPanoPicker } from './pano-pick';
 
 export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => void): void {
   const status = h('div', { class: 'status' });
@@ -36,6 +37,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
     busy = true;
     try {
       photo = await shrinkPhoto(files[0]);
+      if (files[0].name !== 'pano-crop.jpg') tripodCm = null; // a normal photo replaces the 360 pick
       preview.replaceChildren(h('img', { src: photo.thumb }));
       status.textContent = '';
     } catch (e) {
@@ -44,6 +46,26 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
       busy = false;
     }
   }
+
+  // 12/22: 360 photo on a tripod -> pick the item, size from the tripod height (no tape)
+  let tripodCm: Record<'w' | 'd' | 'h', number> | null = null;
+  let tripodH = 0;
+  const panoInput = h('input', { type: 'file', accept: 'image/jpeg,image/*', style: 'display:none' });
+  panoInput.addEventListener('change', async () => {
+    const f = panoInput.files?.[0];
+    panoInput.value = '';
+    if (!f) return;
+    const ratio = () => { const d = defaultDims(catSelect.value as Category); return d.d / d.w; };
+    const pick = await openPanoPicker(f, ratio);
+    if (!pick) return;
+    await setPhoto([pick.photo]);
+    tripodCm = { w: Math.round(pick.dims.w * 100), d: Math.round(pick.dims.d * 100), h: Math.round(pick.dims.h * 100) };
+    tripodH = pick.tripod;
+    for (const k of ['w', 'd', 'h'] as const) dimInputs[k].value = String(tripodCm[k]);
+    defaultNote.textContent = `360 사진에서 잰 크기예요 (삼각대 ${pick.tripod.toFixed(2)} m 기준, 깊이는 종류별 비율로 추정). 다르면 고쳐 넣으세요.`;
+    status.textContent = '';
+  });
+  const panoBtn = h('button', { type: 'button', class: 'btn', onclick: () => panoInput.click() }, '🌐 360 사진에서 고르기');
 
   async function submit() {
     if (busy) return;
@@ -77,7 +99,10 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
           name: nameInput.value.trim() || label,
           category,
           dims_m: dims,
-          dims_source: userCount === 3 ? 'user' : 'prior_048', // any default used -> prior
+          // any default used -> prior; untouched 360 measurement -> tripod_360
+          dims_source: tripodCm && (['w', 'd', 'h'] as const).every((k) => Number(dimInputs[k].value) === tripodCm![k])
+            ? 'tripod_360' : userCount === 3 ? 'user' : 'prior_048',
+          ...(tripodCm ? { tripod_height_m: tripodH } : {}),
         },
         paths,
       );
@@ -87,6 +112,8 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
       preview.replaceChildren();
       nameInput.value = '';
       for (const k of ['w', 'd', 'h'] as const) dimInputs[k].value = '';
+      tripodCm = null;
+      showDefaults();
     } catch (e) {
       status.textContent = (e as Error).message;
     } finally {
@@ -102,7 +129,8 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
       h('ul', { class: 'guide' },
         h('li', {}, '가구 전체가 정면(조금 비스듬히도 좋아요)에서 보이게 1장. 배경이 단순할수록 좋아요.'),
         h('li', {}, '사람 얼굴이나 문서가 찍히지 않게 해 주세요.')),
-      h('div', { class: 'actions' }, fileButton('📷 카메라로 찍기', { capture: true }, setPhoto), fileButton('🖼 파일에서 선택', {}, setPhoto)),
+      h('div', { class: 'actions' }, fileButton('📷 카메라로 찍기', { capture: true }, setPhoto), fileButton('🖼 파일에서 선택', {}, setPhoto), panoBtn, panoInput),
+      h('p', { class: 'hint' }, '줄자 없이 크기까지: 삼각대(360 카메라)를 가구 앞 1.5~2 m에 두고 방 찍을 때처럼 한 장 → [360 사진에서 고르기]에서 가구를 네모로 감싸면 크기가 나와요.'),
       preview),
     h('section', { class: 'row step-card' },
       h('div', { class: 'row-head' }, h('span', { class: 'num' }, '2'), '이름과 종류'),
