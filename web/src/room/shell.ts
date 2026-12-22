@@ -44,6 +44,7 @@ uniform int forced; // >= 0: one camera for the whole surface (walls: no seam ac
 uniform float inward; // +1 / -1: sign that turns the geometry normal into the interior normal
 uniform vec3 fallback;
 uniform float tint;
+uniform float fade; // walk mode: 0 = photo, 1 = plain colour (the photo is only right near its capture point)
 uniform vec2 wallSize; // (length, height) for walls; (0, 0) for floor / ceiling
 varying vec3 vWorld;
 varying vec3 vNormalW;
@@ -81,6 +82,7 @@ void main() {
     float px = fwidth(e) * 1.5;
     c = mix(c, vec3(1.0), (1.0 - smoothstep(px, 2.0 * px, e)) * 0.7);
   }
+  c = mix(c, fallback, fade);
   gl_FragColor = vec4(mix(c, vec3(0.3, 0.55, 1.0), tint), 1.0);
   #include <colorspace_fragment>
 }`;
@@ -100,6 +102,7 @@ function panoMaterial(views: PanoView[], inward: number, fallback: number, tint 
       inward: { value: inward },
       fallback: { value: new THREE.Color(fallback) },
       tint: { value: tint },
+      fade: { value: 0 },
       wallSize: { value: new THREE.Vector2(wallSize[0], wallSize[1]) },
     },
     vertexShader: panoVert,
@@ -287,6 +290,14 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
     g.add(wg);
   });
   return g;
+}
+
+/** Walk mode: blend every photo surface toward its plain colour (0 = photo, 1 = plain). */
+export function setShellFade(g: THREE.Object3D, f: number): void {
+  g.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+    if (m && (m as THREE.ShaderMaterial).isShaderMaterial && m.uniforms.fade) m.uniforms.fade.value = f;
+  });
 }
 
 /** Bounding info for framing the camera. */

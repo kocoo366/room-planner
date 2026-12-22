@@ -9,9 +9,10 @@ import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
 import { deleteFurniture, listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
 import { wallEnds, wallLength } from '../room/model';
-import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, type PanoView } from '../room/shell';
+import { downloadUrl, exportGLB, safeName } from './export';
+import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, setShellFade, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
-import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
+import { AISLE_MIN, checkLayout, footprint, pointInPolygon, type Warning } from './geom';
 
 const GRID = 0.05;
 const COLORS = { normal: 0x8e8e93, selected: 0x0a84ff, aisle: 0xffd60a, bad: 0xff453a };
@@ -55,6 +56,12 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '바깥에도 사진 입히기');
   const insideBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 안에서 보기');
   const status = h('div', { class: 'status' });
+  const exportMenu = h('details', { class: 'menu' }, h('summary', { class: 'btn' }, '내보내기'),
+    h('div', { class: 'menu-list' },
+      h('button', { type: 'button', 'data-x': 'room' }, '방만', h('small', {}, '바닥·벽·문 (GLB)')),
+      h('button', { type: 'button', 'data-x': 'furn' }, '가구만', h('small', {}, '놓인 가구, 배치 그대로 (GLB)')),
+      h('button', { type: 'button', 'data-x': 'all' }, '방 + 가구 배치', h('small', {}, '전체 한 파일 (GLB)')),
+      h('p', { class: 'hint' }, '가구 하나만: 오른쪽 목록의 ⤓. GLB는 블렌더, Windows 3D 뷰어 등에서 열려요.')));
   const view = h('div', { class: 'layout3d' });
   const selBox = h('div', { class: 'height-box' });
   const warnBox = h('div', {});
@@ -67,7 +74,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     catalog, toolsSlot ?? '');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn),
+    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, exportMenu),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -130,8 +137,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       drag = null;
       controls.enabled = true;
       renderSide();
-    } else if (down && !down.hit && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8 && selected) {
-      select(null); // plain tap on empty space
+    } else if (down && !down.hit && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) {
+      if (inside) walkTo(floorPoint(e)); // walk mode: tap the floor to go there
+      else if (selected) select(null); // plain tap on empty space
     }
     down = null;
   };
@@ -153,6 +161,77 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     controls.enableZoom = !on;
     controls.enablePan = !on;
     labels.visible = !on;
+    markers.visible = on;
+    if (on) status.textContent = '바닥을 누르면 그 자리로 걸어가요. 파란 동그라미 = 사진 찍은 자리 (사진이 가장 정확한 곳).';
+    else if (status.textContent?.startsWith('바닥을 누르면')) status.textContent = '';
+  }
+
+  // ---------- walk mode (12/22 user, option A: tap the floor to move, like 3D tours) ----------
+  // The photo is only right at its capture point: away from it the walls fade to plain colour; the nearest
+  // spot's photo is used. Spot markers on the floor jump back to an exact capture point.
+  const markers = new THREE.Group();
+  markers.visible = false;
+  scene.add(markers);
+  function spotList(): { cam: [number, number, number]; fwd: [number, number] }[] {
+    if (!room) return [];
+    const spots = panoRefs(room.room);
+    return spots.length ? spots : [{ cam: room.room.texture?.camera_position ?? [0, 1.5, 0], fwd: room.room.texture?.pano_forward ?? [0, -1] }];
+  }
+  function buildMarkers() {
+    markers.children.forEach((o) => { (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); });
+    markers.clear();
+    for (const s of spotList()) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 40), new THREE.MeshBasicMaterial({ color: 0x0a84ff, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(s.cam[0], 0.01, s.cam[2]);
+      markers.add(ring);
+    }
+  }
+  let walkAnim = 0;
+  function walkFade() {
+    if (!shell || !inside) return;
+    const spots = spotList();
+    const d = spots[spotIdx] ? Math.hypot(camera.position.x - spots[spotIdx].cam[0], camera.position.z - spots[spotIdx].cam[2]) : 0;
+    const t = Math.min(1, Math.max(0, (d - 0.3) / 1.2)); // full photo within 0.3 m, plain from 1.5 m
+    setShellFade(shell, t * t * (3 - 2 * t) * 0.85);
+  }
+  function walkTo(p: THREE.Vector3 | null) {
+    if (!p || !room) return;
+    const spots = spotList();
+    // near a marker: snap onto the capture point (photo exact again)
+    const near = spots.findIndex((s) => Math.hypot(s.cam[0] - p.x, s.cam[2] - p.z) < 0.4);
+    if (near >= 0) { p.x = spots[near].cam[0]; p.z = spots[near].cam[2]; }
+    const poly = room.room.floor_polygon;
+    if (!pointInPolygon([p.x, p.z], poly)) {
+      // tapped the floor behind a wall (the ray ignores walls): walk up to the wall instead, 0.6 m short
+      const c = camera.position;
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (pointInPolygon([c.x + (p.x - c.x) * m, c.z + (p.z - c.z) * m], poly)) lo = m; else hi = m; }
+      const len = Math.hypot(p.x - c.x, p.z - c.z) * lo;
+      const k = len > 0.6 ? (len - 0.6) / len * lo : 0;
+      if (k <= 0) return;
+      p.set(c.x + (p.x - c.x) * k, 0, c.z + (p.z - c.z) * k);
+    }
+    const from = camera.position.clone();
+    const to = new THREE.Vector3(p.x, from.y, p.z);
+    const look = controls.target.clone().sub(from);
+    const t0 = performance.now(), dur = Math.min(900, 250 + from.distanceTo(to) * 250);
+    // nearest spot's photo for the place we walk to
+    let ni = 0, nd = Infinity;
+    spots.forEach((s, i) => { const d = Math.hypot(s.cam[0] - p.x, s.cam[2] - p.z); if (d < nd) { nd = d; ni = i; } });
+    if (ni !== spotIdx) { spotIdx = ni; rebuildShell(); }
+    cancelAnimationFrame(walkAnim);
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / dur);
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      camera.position.lerpVectors(from, to, e);
+      controls.target.copy(camera.position).add(look);
+      controls.update();
+      walkFade();
+      render();
+      if (k < 1) walkAnim = requestAnimationFrame(step);
+    };
+    step();
   }
   // with several spots (merged room) the button walks through them: outside -> spot 1 -> ... -> spot N -> outside
   let spotIdx = -1;
@@ -169,7 +248,12 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     setInside(true);
     insideBtn.textContent = spotIdx < views.length - 1 ? `다음 지점 (${spotIdx + 1}/${views.length})` : views.length > 1 ? `밖에서 보기 (${spotIdx + 1}/${views.length})` : '밖에서 보기';
     camera.position.set(c[0], c[1], c[2]);
-    controls.target.set(c[0] + f[0] * 0.05, c[1], c[2] + f[1] * 0.05);
+    // face the room centre (spots are often shot from corners: the camera's forward may face a wall)
+    const rc = roomCenter(room.room);
+    let lx = rc.cx - c[0], lz = rc.cz - c[2];
+    const ll = Math.hypot(lx, lz);
+    if (ll < 0.3) { lx = f[0]; lz = f[1]; } else { lx /= ll; lz /= ll; }
+    controls.target.set(c[0] + lx * 0.05, c[1], c[2] + lz * 0.05);
     controls.update();
     rebuildShell();
   };
@@ -348,6 +432,12 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
         del.textContent = '한 번 더';
         setTimeout(() => { del.textContent = '삭제'; delete del.dataset.armed; }, 4000);
       };
+      const dl = h('button', { type: 'button', class: 'cat-dl', title: '이 가구 내려받기 (GLB)', 'aria-label': '가구 내려받기' }, '⤓');
+      dl.onclick = (ev: Event) => {
+        ev.stopPropagation();
+        if (!f.glb_path) return;
+        downloadUrl(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`).catch((e) => (status.textContent = e.message));
+      };
       catalog.append(h('div', { class: 'cat-row' }, h('button', {
         type: 'button', class: 'cat-item',
         onclick: () => {
@@ -359,9 +449,36 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
         },
       },
       f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '' }) : '',
-      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))), del));
+      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))), dl, del));
     }
   }
+
+  // ---------- export ----------
+  exportMenu.addEventListener('click', async (e) => {
+    const kind = (e.target as HTMLElement).closest('button')?.dataset.x;
+    if (!kind || !room) return;
+    exportMenu.open = false;
+    const base = safeName(room.name ?? '방');
+    try {
+      status.textContent = '파일 만드는 중…';
+      const parts: THREE.Object3D[] = [];
+      if (kind !== 'furn') {
+        const plain = buildShell(room.room, { wallOpacity: 1 }); // photo projection is a live shader: not exportable
+        parts.push(plain);
+      }
+      if (kind !== 'room') {
+        if (!placed.length) { status.textContent = '놓인 가구가 없어요. 가구를 먼저 놓으세요.'; return; }
+        await Promise.all(placed.map((p) => model(p.f))); // models swapped in before we copy
+        parts.push(itemsRoot);
+      }
+      const suffix = kind === 'room' ? '방' : kind === 'furn' ? '가구' : '방+가구';
+      await exportGLB(parts, `${base}_${suffix}.glb`);
+      status.textContent = `내보냈어요: ${base}_${suffix}.glb (단위 m, 위쪽 Y)`;
+      if (kind !== 'furn') disposeGroup(parts[0]);
+    } catch (err) {
+      status.textContent = `내보내기 실패: ${(err as Error).message}`;
+    }
+  });
 
   // ---------- load / save ----------
   function clearItems() {
@@ -396,6 +513,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     const views = !panoViews || (!panoOn && !inside) ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : onePerRect(panoViews);
     shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
     if (shell) scene.add(shell);
+    if (inside) walkFade();
     render();
   }
   panoBtn.onclick = () => {
@@ -468,6 +586,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       return;
     }
     showFacts(r);
+    buildMarkers();
     panoViews = null;
     panoBtn.style.display = 'none';
     insideBtn.style.display = 'none';
