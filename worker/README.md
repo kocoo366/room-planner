@@ -1,4 +1,4 @@
-# Workers (12/21: room = local PC, furniture = Colab free T4)
+# Workers (12/21: room = local PC, furniture = Colab free T4; 12/22: furniture can also run on the home laptop in WSL2)
 
 Polls Supabase `jobs` every 3 s, runs the pipeline for the job type, uploads results.
 Code: `loop.py` (claim → run → done/error), `pipelines/*.py` (one per job type), `worker.ipynb` (setup / secrets / loop cells only).
@@ -24,7 +24,7 @@ Handles `room_layout` (+ `ping`) only; CPU is enough (~1 min per room). Colab ke
 3. Start: `C:\dev\room-planner\.venv\Scripts\python.exe worker\local_worker.py` from the repo folder. Prints `worker started; handlers=['ping', 'room_layout']`. Stop: Ctrl+C. Restart any time: pending jobs wait, our own `running` jobs are put back to `pending`.
 
 ## Home laptop room worker (RTX 2060 6 GB, recommended for the depth check)
-Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-2 depth check about 15-30 s per photo (estimate; CPU about 3 min). TRELLIS (7.3 GB VRAM) does not fit, so furniture stays on Colab.
+Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-2 depth check about 15-30 s per photo (estimate; CPU about 3 min). TRELLIS 1024_cascade (7.3 GB VRAM) does not fit; the 512 mode does, in WSL2 (next section).
 **Run only one room worker at a time.** Both would claim `room_layout`, and the office PC (no DEPTH_CHECK) would give uncorrected rooms.
 1. Install Git and Python 3.12 (python.org, tick "Add to PATH").
 2. In PowerShell:
@@ -49,6 +49,18 @@ cd C:\dev\room-planner; git pull
 .venv\Scripts\python.exe worker\local_worker.py
 ```
 The first door/window search downloads Grounding DINO tiny (about 0.7 GB, Apache-2.0). New 360 rooms get door/window suggestions automatically (`OPENINGS=0` in `worker/.env` turns that off); older rooms: [문·창문 자동 찾기] in the 모양 확인 step. An old worker still running gives "need >= 6 up-row photos" on those jobs: update it, failed jobs are retried once on start.
+
+## Home laptop furniture worker (WSL2 Ubuntu, TRELLIS 512, since 12/22)
+Claims only `furniture3d`. **Never together with the Colab furniture worker** (each puts the other's running jobs back to pending). Rooms stay on the Windows `local_worker.py`; both share the 6 GB GPU, so avoid room and furniture jobs at the same moment.
+1. Windows PowerShell, once: WSL memory 12 GB + swap 16 GB (TRELLIS needs ~7 GB RAM):
+   `"[wsl2]`nmemory=12GB`nswap=16GB" | Out-File -Encoding ascii $env:USERPROFILE\.wslconfig; wsl --shutdown` (back up an existing .wslconfig first; 12/22 the old one was memory=2GB -> .wslconfig.bak).
+2. `wsl --install -d Ubuntu-24.04`, pick a user name and password.
+3. In Ubuntu: `bash <(wget -qO- https://raw.githubusercontent.com/kocoo366/room-planner/main/worker/setup_wsl.sh)` (log `~/setup_wsl.log`; re-run resumes):
+   GPU check -> apt build tools -> repo clone in ~ + copies `C:\dev\room-planner\worker\.env` -> venv `~/rp-venv` + torch cu130 -> CUDA toolkit of the same version -> TRELLIS extensions (`trellis_install.sh` with ROOT=$HOME, ~30-60 min) -> `hf auth login` (paste the HF read token, hidden) + model download.
+   - Step 4 is silent (`pip -q`, torch is several GB). If it ends with no message, run the pip lines by hand to see the error.
+   - WSL keeps libcuda.so in `/usr/lib/wsl/lib`: without `LIBRARY_PATH` the nvdiffrec link (`-lcuda`) fails; the script sets it (also in ~/.bashrc).
+4. Start: `~/rp-venv/bin/python ~/room-planner/worker/furniture_worker.py` -> `pipeline: 512`, `worker started; handlers=['furniture3d']`. `FURNITURE_PIPELINE=1024_cascade` overrides (does not fit 6 GB).
+5. Update: `git -C ~/room-planner pull`, restart.
 
 ## 360 camera import (program B, PC)
 1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).

@@ -4,7 +4,7 @@
 **Devices:**
 - Insta360 X4 Air on a 1.4 m tripod (room and furniture capture).
 - Laptop (home, RTX 2060): browser for the app, `import_360.py`, room worker (`worker/local_worker.py`).
-- Colab free T4: furniture 3D (`worker/worker.ipynb`).
+- Furniture 3D: Colab free T4 (`worker/worker.ipynb`), or the home laptop in WSL2 (`worker/furniture_worker.py`, TRELLIS 512, setup 12/22). Only one of the two at a time.
 - Phone (optional): furniture photo.
 - Tablet T20: secondary only (viewer). Decided 12/21.
 
@@ -14,7 +14,9 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 ## Before the demo (checklist, ~20 min ahead)
 1. **Laptop room worker** updated and running:
    `git pull` → `.venv\Scripts\python.exe -m pip install transformers==5.27.1` (once) → `.venv\Scripts\python.exe worker\local_worker.py`. The output shows `HorizonNet ready on cuda` and `worker started`. Only one room worker at a time (office PC worker off).
-2. **Colab**: open `worker/worker.ipynb` from GitHub, T4 GPU, Run all. The last cell prints `worker started; handlers=['furniture3d', 'ping']` (`ROOM = False` by default). Keep the tab open.
+2. **Furniture worker (one of):**
+   - Colab: open `worker/worker.ipynb` from GitHub, T4 GPU, Run all. The last cell prints `worker started; handlers=['furniture3d', 'ping']` (`ROOM = False` by default). Keep the tab open.
+   - Home laptop (if the WSL setup passed its first test): Ubuntu window → `~/rp-venv/bin/python ~/room-planner/worker/furniture_worker.py` → `pipeline: 512`, `worker started`. Room and furniture jobs then share the 6 GB GPU: avoid making a room while a furniture item is generating.
 3. **App**: open the URL, check the header sha = latest commit. [연결 테스트] (도구) → ping comes back "done".
 4. **Camera**: charged, in-camera stitching ON, tripod at 1.4 m. USB mode "file transfer" for room import (never install the WinUSB driver on 2E1A:1005).
 5. **Prepared data** (fallback if live capture fails): meeting room 2 (3 spots, merged 3.60 x 4.25 m, glass door found), the U lounge merge (f2803d67), furniture: air purifier from a tripod 360 photo (42.5 x 25 x 65 cm vs real 45 x 24 x 63), meeting chair.
@@ -30,7 +32,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 3. **Step 1 모양 확인** (card → plan):
    1. Plan + 3D preview with the photo; drag a corner or type a wall length; undo; "직각으로 정리".
    2. **[문·창문 자동 찾기]**: doors/windows suggested from the 360 photo (dashed); wrong ones deleted by tapping the wall.
-   3. **[지점 합치기]**: several spots → one room (meeting room automatic: 4.30 x 3.60; U lounge: each rectangle shows its photo, move/turn by hand, save).
+   3. **[지점 합치기]**: opens with the spots taken within 15 min of the open room (or its import group) ticked; untick any spot to leave it out. Several spots → one room (meeting room automatic: 4.30 x 3.60; U lounge: each rectangle shows its photo, move/turn by hand, save).
    4. [다음: 가구 놓기 →].
 4. **Furniture** ([+ 새 가구] in the place step, or home [+ 가구 추가]):
    1. **[🌐 360 사진에서 고르기]**: the tripod 360 photo of the item (1.5-2 m away) → drag to look around → box the item roughly → rough size at once → [이 가구로].
