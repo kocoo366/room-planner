@@ -38,8 +38,11 @@ if ! command -v nvcc >/dev/null && [ ! -x /usr/local/cuda/bin/nvcc ]; then
   sudo apt-get update -q
   sudo apt-get install -y -q cuda-toolkit-${CUDA_MM/./-}
 fi
-export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda
-grep -q /usr/local/cuda/bin ~/.bashrc || echo 'export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda' >> ~/.bashrc
+# WSL: libcuda.so lives in /usr/lib/wsl/lib (driver from Windows), not in the usual dirs -> -lcuda link
+# fails (nvdiffrec, 12/22); the toolkit's stub is the fallback.
+CUDA_ENV='export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda LIBRARY_PATH=/usr/lib/wsl/lib:/usr/local/cuda/lib64/stubs:$LIBRARY_PATH'
+eval "$CUDA_ENV"
+grep -q 'LIBRARY_PATH=/usr/lib/wsl' ~/.bashrc || echo "$CUDA_ENV" >> ~/.bashrc
 nvcc --version | tail -2
 
 step "6/7 TRELLIS.2 + CUDA extensions (~30-60 min)"
