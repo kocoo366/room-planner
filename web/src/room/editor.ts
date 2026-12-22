@@ -11,7 +11,7 @@ import {
   setWallLength, signedArea, splitWall, wallEnds, wallLength, type RoomJson, type Vec2,
 } from './model';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, roomCenter, type PanoView } from './shell';
-import { outputUrl } from '../api/client';
+import { createJob, outputUrl, waitForJob } from '../api/client';
 import { openMerge } from './merge-ui';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -62,6 +62,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
   const nextBtn = h('button', { type: 'button', class: 'btn primary next' }, '다음: 가구 놓기 →');
   nextBtn.onclick = () => { if (current) hooks.onNext?.(current); };
   const mergeBtn = h('button', { type: 'button', class: 'btn' }, '지점 합치기');
+  const autoBtn = h('button', { type: 'button', class: 'btn', title: '360 사진에서 문과 창문을 찾아 제안해요 (노트북 작업자 필요)' }, '문·창문 자동 찾기');
   const status = h('div', { class: 'status' });
   const banner = h('div', { class: 'banner' });
   const svg = svgEl('svg', { class: 'plan' });
@@ -88,7 +89,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
   // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions toolbar' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, h('span', { class: 'grow' }), delBtn, nextBtn),
+    h('div', { class: 'actions toolbar' }, picker, nameInput, saveBtn, undoBtn, squareBtn, mergeBtn, autoBtn, h('span', { class: 'grow' }), delBtn, nextBtn),
     status,
     banner,
     h('div', { class: 'room-edit' },
@@ -181,7 +182,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
         const t1 = (o.offset + o.width) / L;
         plan.append(svgEl('line', {
           x1: a[0] + (b[0] - a[0]) * t0, y1: a[1] + (b[1] - a[1]) * t0, x2: a[0] + (b[0] - a[0]) * t1, y2: a[1] + (b[1] - a[1]) * t1,
-          class: `opening ${o.type}`, 'stroke-width': u * 0.6,
+          class: `opening ${o.type}${(o as { auto?: boolean }).auto ? ' auto' : ''}`, 'stroke-width': u * 0.6,
         }));
       }
       const nx = (sign * (b[1] - a[1])) / (L || 1);
@@ -320,7 +321,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
       if (o.wall_index !== i) return;
       const set = (k: 'offset' | 'width' | 'height' | 'sill') => (v: number) => edit((r) => (r.openings[oi][k] = v));
       panel.append(h('div', { class: 'row' },
-        h('div', { class: 'row-head' }, o.type === 'door' ? '문' : '창문',
+        h('div', { class: 'row-head' }, (o.type === 'door' ? '문' : '창문') + ((o as { auto?: boolean }).auto ? ' (자동으로 찾음 — 맞는지 확인)' : ''),
           h('button', { type: 'button', class: 'btn ghost small', onclick: () => edit((r) => r.openings.splice(oi, 1)) }, '삭제')),
         h('div', { class: 'field' },
           h('label', {}, '벽 시작점에서 (m)'), numInput(o.offset, 0.05, set('offset')), ' ',
@@ -469,6 +470,36 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     } catch (e) {
       status.textContent = (e as Error).message;
     }
+  };
+
+  // 12/22: doors/windows suggested from the 360 photo (worker/pipelines/openings.py, local room worker)
+  autoBtn.onclick = async () => {
+    if (!current || !room) return;
+    if (dirty) { status.textContent = '먼저 [저장]한 뒤 자동 찾기를 누르세요.'; return; }
+    if (!room.texture?.panorama_path && !(room.texture as { panoramas?: unknown[] } | undefined)?.panoramas?.length) {
+      status.textContent = '360 사진이 없는 방이에요. 벽을 눌러 [+ 문] / [+ 창문]으로 추가하세요.';
+      return;
+    }
+    const id = current.id;
+    autoBtn.disabled = true;
+    try {
+      const job = await createJob('room_layout', { mode: 'openings', room_id: id, name: `문·창문 찾기 · ${current.name ?? ''}` });
+      const done = await waitForJob(job.id, (j) => {
+        status.textContent = j.status === 'pending' ? '문·창문 찾기 대기 중… (노트북 작업자가 켜져 있어야 해요)' : '사진에서 문·창문 찾는 중… (벽마다 몇 초, CPU면 1분 정도)';
+      }, 3000, 10 * 60 * 1000);
+      if (done.status === 'error') throw new Error(done.error ?? '실패');
+      const ops = ((done.result as { openings?: { type: string }[] }).openings ?? []);
+      rows = await listRooms();
+      const row = rows.find((r) => r.id === id) ?? null;
+      if (current?.id === id && !dirty) load(row);
+      const nd = ops.filter((o) => o.type === 'door').length;
+      status.textContent = ops.length
+        ? `문 ${nd}개, 창문 ${ops.length - nd}개를 찾았어요 (점선). 틀린 것은 그 벽을 눌러 [삭제]하고, 맞으면 그대로 두세요.`
+        : '문·창문을 찾지 못했어요. 벽을 눌러 직접 추가하세요.';
+    } catch (e) {
+      status.textContent = `자동 찾기 실패: ${(e as Error).message}`;
+    }
+    autoBtn.disabled = false;
   };
 
   mergeBtn.onclick = () => {

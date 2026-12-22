@@ -195,6 +195,7 @@ summary { padding: 8px 0; color: var(--label-2); cursor: pointer; }
 .plan .wall-hit { stroke: transparent; stroke-linecap: round; cursor: pointer; }
 .plan .opening.door { stroke: var(--orange); }
 .plan .opening.window { stroke: var(--teal); }
+.plan .opening.auto { stroke-dasharray: 0.12 0.08; }
 .plan .len { fill: var(--label-2); text-anchor: middle; dominant-baseline: middle; font-family: var(--font); font-variant-numeric: tabular-nums; }
 .plan .len.on { fill: var(--blue); font-weight: 700; }
 .plan .vtx { fill: #fff; }

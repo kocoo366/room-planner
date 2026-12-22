@@ -28,6 +28,7 @@ from pipelines import horizon, scale, stitch
 
 PANO_W = 2048
 MAX_PANO_BYTES = 1024 * 1024
+OPENINGS = os.environ.get('OPENINGS', '1') != '0'  # 12/22 door/window suggestions (Grounding DINO tiny, Apache-2.0)
 DEPTH_CHECK = os.environ.get('DEPTH_CHECK') == '1'  # optional MoGe-2 wall correction (worker/.env)
 MIN_PER_ROW = 6
 # Q2 eval period (until T12): keep room photos (~8 MB/room) so the pipeline can be re-run locally on them
@@ -252,6 +253,9 @@ def handle(sb, job):
     if (job.get('params') or {}).get('mode') == 'spot_align':  # stage 3; jobs.type check allows only 3 types
         from pipelines import spot_align
         return spot_align.handle(sb, job)
+    if (job.get('params') or {}).get('mode') == 'openings':  # 12/22: doors/windows from the 360 photo
+        from pipelines import openings
+        return openings.handle(sb, job)
     t0 = time.time()
     jid = job['id']
     params = job.get('params') or {}
@@ -298,6 +302,15 @@ def handle(sb, job):
     layout_key = f'{jid}/layout.jpg'
     out.upload(layout_key, encode_jpg(draw_layout(pano, cor_id), 300 * 1024), {'content-type': 'image/jpeg', 'upsert': 'true'})
     room['texture']['panorama_path'] = f'outputs/{pano_key}'
+    if OPENINGS and capture == 'pano':  # doors/windows suggested right away (optional: needs transformers)
+        try:
+            from pipelines import openings
+            if openings.available():
+                auto, rep_ = openings.find_openings(room, {room['texture']['panorama_path']: pano})
+                openings.merge_into(room, auto)
+                room['openings_auto'] = {'model': openings.MODEL_ID, 'walls': rep_}
+        except Exception as e:  # never lose the room because of the optional step
+            print(f'  openings skipped: {e}')
     if params.get('group'):  # import_360: which room / spot this photo belongs to (stage 3 merge)
         room['capture_group'] = params['group']
     out.upload(f'{jid}/room.json', json.dumps(room).encode(), {'content-type': 'application/json', 'upsert': 'true'})

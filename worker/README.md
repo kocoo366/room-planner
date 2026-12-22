@@ -42,6 +42,14 @@ Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-
 6. Start: `.venv\Scripts\python.exe worker\local_worker.py`. The output must show `HorizonNet ready on cuda`. The first room downloads MoGe-2 (about 1.3 GB).
 7. 360 import also runs here, with the camera plugged into this laptop (see above).
 
+**Update after a code change (12/22: doors/windows):** stop the worker (Ctrl+C), then
+```
+cd C:\dev\room-planner; git pull
+.venv\Scripts\python.exe -m pip install transformers==5.27.1
+.venv\Scripts\python.exe worker\local_worker.py
+```
+The first door/window search downloads Grounding DINO tiny (about 0.7 GB, Apache-2.0). New 360 rooms get door/window suggestions automatically (`OPENINGS=0` in `worker/.env` turns that off); older rooms: [문·창문 자동 찾기] in the 모양 확인 step. An old worker still running gives "need >= 6 up-row photos" on those jobs: update it, failed jobs are retried once on start.
+
 ## 360 camera import (program B, PC)
 1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).
 2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
