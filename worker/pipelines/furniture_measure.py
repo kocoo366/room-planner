@@ -81,6 +81,23 @@ def mask_box(alpha, open_frac=0.03):
     return (float(x), float(y), float(x + w), float(y + h)), bottom
 
 
+def clean_mask(alpha, open_frac=0.03):
+    """0/255 mask of the item only: the largest blob after the opening (cables, stray bits gone), grown back to
+    the original outline near the blob so edges / thin chair legs attached to the body stay. None if empty."""
+    a = np.asarray(alpha, np.float32)
+    m = (a > (127 if a.max() > 1.5 else 0.5)).astype(np.uint8)
+    if m.sum() < 50:
+        return None
+    k = max(3, int(open_frac * max(m.shape)))
+    o = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(o)
+    if n < 2:
+        return None
+    blob = (lab == 1 + int(np.argmax(st[1:, 4]))).astype(np.uint8)
+    near = cv2.dilate(blob, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    return ((m & near) * 255).astype(np.uint8)
+
+
 def refine(alpha, params):
     """New dims from the outline, or None (keep the picker's). Sanity: within 0.5-2x of the picker's numbers."""
     view = params.get('pano_view')

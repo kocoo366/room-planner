@@ -135,20 +135,35 @@ def handle(sb, job):
 
     measured = None
     if p.get('dims_source') == 'tripod_360' and p.get('pano_view'):
-        # 12/22: crop of a tripod 360 photo -> size again from the item's own outline (the user's box is rough)
+        # 12/22: crop of a tripod 360 photo -> (1) size again from the item's own outline (the user's box is
+        # rough), (2) thin parts (power cable) removed from the outline that TRELLIS gets, so not in the 3D either.
+        # The BiRefNet wrapper is kept on the CPU between jobs (low VRAM): move it like preprocess_image does.
+        rm = getattr(_pipe, 'rembg_model', None)
         try:
             import numpy as np
             from pipelines import furniture_measure
-            rg = _pipe.rembg_model(img)  # BiRefNet, RGBA
-            alpha = np.array(rg.convert('RGBA'))[..., 3]
-            view = {**p['pano_view'], 'size': alpha.shape[1]}  # box in alpha pixels (square crop, any scale)
-            m, box = furniture_measure.refine(alpha, {**p, 'pano_view': view})
+            if hasattr(rm, 'to'):
+                rm.to('cuda')
+            rg = rm(img.copy()).convert('RGBA')
+            alpha = np.array(rg)[..., 3]
+            clean = furniture_measure.clean_mask(alpha)
+            m, box = furniture_measure.refine(clean, {**p, 'pano_view': {**p['pano_view'], 'size': alpha.shape[1]}})
+            measured = {'picker': dims, 'outline': m, 'box': box}
             print(f'  outline box {box} -> {m} (picker {dims})', flush=True)
             if m:
-                measured = {'picker': dims, 'outline': m, 'box': box}
                 dims = {k: m[k] for k in ('w', 'd', 'h')}
-        except Exception as e:  # keep the picker's numbers
+            if clean is not None:
+                img = img.convert('RGBA')
+                img.putalpha(Image.fromarray(clean))  # preprocess_image keeps a given alpha (no second bg removal)
+        except Exception as e:  # keep the picker's numbers and the normal background removal
+            measured = {'picker': dims, 'error': f'{type(e).__name__}: {e}'}
             print(f'  outline measure skipped: {e}', flush=True)
+        finally:
+            if hasattr(rm, 'cpu') and getattr(_pipe, 'low_vram', False):
+                try:
+                    rm.cpu()
+                except Exception:
+                    pass
 
     t0 = time.time()
     cut = _pipe.preprocess_image(img)  # BiRefNet bg removal + crop (RGBA)

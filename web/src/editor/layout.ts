@@ -7,7 +7,7 @@ import { h } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
-import { deleteFurniture, listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
+import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
 import { wallEnds, wallLength } from '../room/model';
 import { downloadUrl, exportGLB, safeName } from './export';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, setShellFade, type PanoView } from '../room/shell';
@@ -70,7 +70,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   const facts = h('div', { class: 'room-facts' });
   const panel = h('div', { class: 'room-panel' }, facts, warnBox,
     h('div', { class: 'panel-head' }, h('h3', {}, '내 가구'), addBtn),
-    h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌릴 수 있어요.'),
+    h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌리거나 방에서 치울 수 있어요. 가구 자체를 지우려면 첫 화면 [내 가구] → [선택].'),
     catalog, toolsSlot ?? '');
   root.classList.add('room-root');
   root.append(
@@ -401,7 +401,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
         h('button', { type: 'button', class: 'btn', onclick: () => rotate(-15) }, '↺ 15°'),
         h('button', { type: 'button', class: 'btn', onclick: () => rotate(15) }, '↻ 15°'),
         h('button', { type: 'button', class: 'btn', onclick: () => rotate(90) }, '↻ 90°'),
-        h('button', { type: 'button', class: 'btn ghost', onclick: () => { removePlaced(p); dirty = true; renderSide(); recheck(); } }, '빼기'),
+        h('button', { type: 'button', class: 'btn ghost', title: '이 방의 배치에서만 치워요 (가구는 [내 가구]에 남아요)', onclick: () => { removePlaced(p); dirty = true; renderSide(); recheck(); } }, '방에서 치우기'),
       ),
     );
   }
@@ -414,33 +414,6 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }
     for (const f of furniture) {
       const { w, d, h: ht } = f.dims_m;
-      const del = h('button', { type: 'button', class: 'cat-del', title: '가구 삭제', 'aria-label': '가구 삭제' }, '삭제');
-      del.onclick = async (ev: Event) => {
-        ev.stopPropagation();
-        // second tap within 4 s confirms (no browser dialogs)
-        if (del.dataset.armed && Date.now() - Number(del.dataset.armed) < 4000) {
-          try {
-            await deleteFurniture(f);
-            furniture = furniture.filter((x) => x.id !== f.id);
-            // 12/22 bug: copies already placed in the room stayed on screen -> remove them too
-            const gone = placed.filter((q) => q.f.id === f.id);
-            gone.forEach(removePlaced);
-            if (gone.length) {
-              dirty = true;
-              status.textContent = `놓여 있던 ${gone.length}개도 뺐어요. [저장]하면 배치안에서도 빠져요.`;
-              renderSide();
-              recheck();
-            }
-            renderCatalog();
-          } catch (e) {
-            warnBox.textContent = (e as Error).message;
-          }
-          return;
-        }
-        del.dataset.armed = String(Date.now());
-        del.textContent = '한 번 더';
-        setTimeout(() => { del.textContent = '삭제'; delete del.dataset.armed; }, 4000);
-      };
       const dl = h('button', { type: 'button', class: 'cat-dl', title: '이 가구 내려받기 (GLB)', 'aria-label': '가구 내려받기' }, '⤓');
       dl.onclick = (ev: Event) => {
         ev.stopPropagation();
@@ -458,7 +431,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
         },
       },
       f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '' }) : '',
-      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))), dl, del));
+      h('span', {}, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${catLabel(f.category)} ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}`))), dl));
     }
   }
 
@@ -653,7 +626,18 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   async function refresh() {
     if (dirty && (!want || want === room?.id)) { // keep unsaved work when coming back to the same room
       want = null;
-      try { furniture = await listFurniture(); renderCatalog(); } catch { /* keep the old list */ }
+      try {
+        furniture = await listFurniture();
+        renderCatalog();
+        // furniture deleted on the home screen meanwhile: its placed copies go too
+        const gone = placed.filter((q) => !furniture.some((f) => f.id === q.f.id));
+        if (gone.length) {
+          gone.forEach(removePlaced);
+          status.textContent = `[내 가구]에서 지운 가구 ${gone.length}개를 방에서도 치웠어요. [저장]하면 배치안에 반영돼요.`;
+          renderSide();
+          recheck();
+        }
+      } catch { /* keep the old list */ }
       return;
     }
     try {
