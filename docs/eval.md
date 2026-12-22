@@ -46,6 +46,8 @@ Wall error = |measured - tape| / tape, mean and max over all walls.
 | 360 spot 3 | same | 4.17 x 3.53 | 1.3 % | 2.0 % | 2.71 (+0.3 %) |
 | 360 spots 1-3 merged (stage 3, auto) | same | 4.30 x 3.60 | 1.2 % | 2.4 % | 2.75 (+2 %) |
 
+Meeting room 2 (12/21, 3 spots, auto merge 3.60 x 4.25 m, ceiling 2.71-2.76) is not in the table: it could not be tape-measured (room in use). The user's estimate: same ceiling as meeting room 1 (2.7 m) and a depth of about 4.25-4.3 m. Consistent, but not a measurement.
+
 - The target (mean wall error <= 10 %) is met by the 360 camera in every shot. The guided tablet capture met it in 1 of 2 captures. The stitched tablet pano is the weak part: per-shot tilt is unknown, the camera moves while turning, and the poles are missing.
 - Multi-cue effect (M2), guided tablet test 1:
   - Camera-height cue only: 4.9 % at the true 1.5 m, 10.3 % at a wrong 1.35 m.

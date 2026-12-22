@@ -8,6 +8,7 @@ import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
 import { deleteFurniture, listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
+import { wallEnds, wallLength } from '../room/model';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, type Warning } from './geom';
@@ -48,8 +49,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   const saveBtn = h('button', { type: 'button', class: 'btn primary' }, '저장');
   const topBtn = h('button', { type: 'button', class: 'btn' }, '위에서 보기');
   let panoViews: PanoView[] | null = null;
-  let panoOn = true;
-  const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 사진 끄기');
+  // 12/22 user: the photo looks right from inside but smeared from outside (one photo projected on a box) ->
+  // outside starts plain; the inside view always shows the photo
+  let panoOn = false;
+  const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '바깥에도 사진 입히기');
   const insideBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 안에서 보기');
   const status = h('div', { class: 'status' });
   const view = h('div', { class: 'layout3d' });
@@ -57,7 +60,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   const warnBox = h('div', {});
   const catalog = h('div', { class: 'catalog' });
   const addBtn = h('button', { type: 'button', class: 'btn small', onclick: () => hooks.onAddFurniture?.() }, '+ 새 가구');
-  const panel = h('div', { class: 'room-panel' }, warnBox,
+  const facts = h('div', { class: 'room-facts' });
+  const panel = h('div', { class: 'room-panel' }, facts, warnBox,
     h('div', { class: 'panel-head' }, h('h3', {}, '내 가구'), addBtn),
     h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌릴 수 있어요.'),
     catalog, toolsSlot ?? '');
@@ -77,6 +81,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   scene.add(sun);
   const itemsRoot = new THREE.Group();
   scene.add(itemsRoot);
+  const labels = new THREE.Group(); // wall lengths on the floor (outside view only)
+  scene.add(labels);
   let shell: THREE.Group | null = null;
 
   const raycaster = new THREE.Raycaster();
@@ -146,6 +152,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     controls.maxPolarAngle = on ? Math.PI - 0.05 : Math.PI / 2 - 0.05;
     controls.enableZoom = !on;
     controls.enablePan = !on;
+    labels.visible = !on;
   }
   // with several spots (merged room) the button walks through them: outside -> spot 1 -> ... -> spot N -> outside
   let spotIdx = -1;
@@ -172,7 +179,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     if (inside) {
       setInside(false);
       spotIdx = -1;
-      if ((panoViews?.length ?? 0) > 1) rebuildShell();
+      rebuildShell(); // outside view: plain unless the user asked for the photo
     }
     const { cx, cz, size } = roomCenter(room.room);
     controls.target.set(cx, 0, cz);
@@ -386,16 +393,65 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     // merged room (several photos): the spots' positions are only roughly right. Inside view = that spot's
     // photo only (undistorted from its capture point); outside = one photo per captured rectangle.
     const multi = (panoViews?.length ?? 0) > 1;
-    const views = !panoOn || !panoViews ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : onePerRect(panoViews);
+    const views = !panoViews || (!panoOn && !inside) ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : onePerRect(panoViews);
     shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
     if (shell) scene.add(shell);
     render();
   }
   panoBtn.onclick = () => {
     panoOn = !panoOn;
-    panoBtn.textContent = panoOn ? '방 사진 끄기' : '방 사진 입히기';
+    panoBtn.textContent = panoOn ? '바깥 사진 끄기' : '바깥에도 사진 입히기';
+    status.textContent = panoOn ? '바깥에서 보면 가구·물건이 바닥과 벽에 번져 보여요. 사진은 [방 안에서 보기]에서 정확해요.' : '';
     rebuildShell();
   };
+
+  function textSprite(text: string, size: number): THREE.Sprite {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.beginPath(); g.roundRect(8, 6, 240, 52, 26); g.fill();
+    g.fillStyle = '#fff'; g.font = '600 34px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 128, 33);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false }));
+    sp.scale.set(size, size / 4, 1); // screen-relative (no attenuation): same size at any zoom
+    sp.renderOrder = 10;
+    return sp;
+  }
+
+  /** Size, ceiling, doors/windows in the panel + every wall length on the floor (12/22 user: no dimensions here). */
+  function showFacts(r: RoomRow | null) {
+    labels.children.forEach((o) => { const m = (o as THREE.Sprite).material; m.map?.dispose(); m.dispose(); });
+    labels.clear();
+    facts.replaceChildren();
+    if (!r) return;
+    const rm = r.room;
+    const xs = rm.floor_polygon.map((p) => p[0]), zs = rm.floor_polygon.map((p) => p[1]);
+    let a = 0;
+    rm.floor_polygon.forEach((p, i) => { const q = rm.floor_polygon[(i + 1) % rm.floor_polygon.length]; a += p[0] * q[1] - q[0] * p[1]; });
+    const doors = rm.openings.filter((o) => o.type === 'door').length, wins = rm.openings.length - doors;
+    facts.append(
+      h('b', {}, `${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m`),
+      ` · ${(Math.abs(a) / 2).toFixed(1)}㎡ · 천장 ${rm.ceiling_height.toFixed(2)} m`, h('br', {}),
+      rm.openings.length ? `문 ${doors} · 창문 ${wins} (주황 = 문, 하늘색 = 창문)` : '문·창문 없음 — [1 모양 확인]에서 벽을 눌러 추가하면 여기 표시돼요',
+    );
+    const { cx, cz, size } = roomCenter(rm);
+    const sz = 0.14;
+    const off = Math.min(0.5, size * 0.06);
+    rm.floor_polygon.forEach((_, i) => {
+      const L = wallLength(rm, i);
+      if (L < 0.3) return;
+      const [p, q] = wallEnds(rm, i);
+      const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+      // pull the label slightly toward the room centre so it sits inside, next to its wall
+      const dx = cx - mx, dz = cz - mz, dl = Math.hypot(dx, dz) || 1;
+      const sp = textSprite(`${L.toFixed(2)} m`, sz);
+      sp.position.set(mx + (dx / dl) * off, 0.05, mz + (dz / dl) * off);
+      labels.add(sp);
+    });
+  }
 
   async function loadRoom(r: RoomRow | null) {
     room = r;
@@ -406,10 +462,12 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }
     clearItems();
     if (!r) {
+      showFacts(null);
       status.textContent = '방을 찾지 못했어요. [내 공간]에서 방을 고르세요.';
       render();
       return;
     }
+    showFacts(r);
     panoViews = null;
     panoBtn.style.display = 'none';
     insideBtn.style.display = 'none';

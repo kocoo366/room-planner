@@ -275,6 +275,13 @@ export function buildShell(room: RoomJson, opts: ShellOptions = {}): THREE.Group
         new THREE.LineBasicMaterial({ color: OPENING_COLOR[o.type] }),
       );
       wg.add(frame);
+      // filled, so a door/window is visible at a glance (12/22 user), from both sides
+      const fill = new THREE.Mesh(
+        new THREE.PlaneGeometry(o.width, o.height),
+        new THREE.MeshBasicMaterial({ color: OPENING_COLOR[o.type], transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      fill.position.set(o.offset + o.width / 2, o.sill + o.height / 2, 0);
+      wg.add(fill);
     }
     wg.name = `wall-${i}`;
     g.add(wg);

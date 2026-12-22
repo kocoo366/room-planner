@@ -1,8 +1,8 @@
 // Home "내 공간" (12/21 UX pass): rooms as project cards (like 오늘의집 3D "내 프로젝트" / IKEA Kreativ "my rooms"),
 // what is still being made, and my furniture. One obvious next action per card.
 import { supabase, outputUrl, type Job } from '../api/client';
-import { listRooms, type RoomRow } from '../api/rooms';
-import { listFurniture, type FurnitureRow } from '../api/layouts';
+import { deleteRoom, listRooms, type RoomRow } from '../api/rooms';
+import { deleteFurniture, listFurniture, type FurnitureRow } from '../api/layouts';
 import type { RoomJson } from '../room/model';
 import { h } from './dom';
 
@@ -54,6 +54,57 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   const furnGrid = h('div', { class: 'cards small' });
   const status = h('div', { class: 'status' });
   let timer: number | undefined;
+  // select mode (12/22 user): tick several rooms/furniture, delete them together
+  let selecting = false;
+  const picked = new Set<string>(); // 'r:<id>' | 'f:<id>'
+  let lastRooms: RoomRow[] = [];
+  let lastFurn: FurnitureRow[] = [];
+  const pickInfo = h('span', {}, '');
+  const delBtn = h('button', { type: 'button', class: 'btn danger' }, '삭제');
+  const selBar = h('div', { class: 'select-bar', style: 'display:none' }, pickInfo, h('span', { class: 'grow' }), delBtn,
+    h('button', { type: 'button', class: 'btn', onclick: () => setSelecting(false) }, '취소'));
+  const selBtns = [0, 1].map(() => h('button', { type: 'button', class: 'btn ghost', onclick: () => setSelecting(!selecting) }, '선택'));
+  function setSelecting(on: boolean) {
+    selecting = on;
+    picked.clear();
+    selBtns.forEach((b) => (b.textContent = on ? '선택 끝' : '선택'));
+    render();
+  }
+  function togglePick(key: string) {
+    if (picked.has(key)) picked.delete(key); else picked.add(key);
+    render();
+  }
+  delBtn.onclick = async () => {
+    if (!picked.size) return;
+    // second tap within 4 s confirms (no browser dialogs), same as the furniture list
+    if (!delBtn.dataset.armed || Date.now() - Number(delBtn.dataset.armed) > 4000) {
+      delBtn.dataset.armed = String(Date.now());
+      delBtn.textContent = `${picked.size}개 삭제 — 한 번 더 누르세요`;
+      setTimeout(() => { delete delBtn.dataset.armed; updateBar(); }, 4000);
+      return;
+    }
+    delete delBtn.dataset.armed;
+    delBtn.disabled = true;
+    try {
+      for (const k of picked) {
+        const id = k.slice(2);
+        if (k[0] === 'r') { const r = lastRooms.find((x) => x.id === id); if (r) await deleteRoom(r); }
+        else { const f = lastFurn.find((x) => x.id === id); if (f) await deleteFurniture(f); }
+      }
+      status.textContent = `${picked.size}개를 삭제했어요.`;
+    } catch (e) {
+      status.textContent = (e as Error).message;
+    }
+    delBtn.disabled = false;
+    setSelecting(false);
+    refresh();
+  };
+  function updateBar() {
+    selBar.style.display = selecting ? '' : 'none';
+    pickInfo.textContent = picked.size ? `${picked.size}개 선택됨` : '지울 방이나 가구를 누르세요';
+    if (!delBtn.dataset.armed) delBtn.textContent = '삭제';
+    delBtn.disabled = !picked.size;
+  }
 
   root.replaceChildren(
     h('section', { class: 'hero' },
@@ -64,10 +115,11 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
         h('li', {}, h('b', {}, '모양 확인'), h('span', {}, '벽 길이·높이를 확인하고 고치기')),
         h('li', {}, h('b', {}, '가구 놓기'), h('span', {}, '가구 사진 → 3D, 끌어서 배치')))),
     making,
-    h('div', { class: 'sec-head' }, h('h2', {}, '내 공간'), h('button', { type: 'button', class: 'btn primary', onclick: nav.newRoom }, '+ 새 방 만들기')),
+    selBar,
+    h('div', { class: 'sec-head' }, h('h2', {}, '내 공간'), h('div', { class: 'sec-btns' }, selBtns[0], h('button', { type: 'button', class: 'btn primary', onclick: nav.newRoom }, '+ 새 방 만들기'))),
     roomsGrid,
     spotsBox,
-    h('div', { class: 'sec-head' }, h('h2', {}, '내 가구'), h('button', { type: 'button', class: 'btn', onclick: nav.addFurniture }, '+ 가구 추가')),
+    h('div', { class: 'sec-head' }, h('h2', {}, '내 가구'), h('div', { class: 'sec-btns' }, selBtns[1], h('button', { type: 'button', class: 'btn', onclick: nav.addFurniture }, '+ 가구 추가'))),
     furnGrid,
     status,
   );
@@ -79,8 +131,15 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
       merged ? h('span', { class: 'tag' }, '여러 지점 합침') : null,
       r.room.user_corrected ? h('span', { class: 'tag ok' }, '확인함') : r.room.scale?.confidence === 'low' ? h('span', { class: 'tag warn' }, '크기 확인 필요') : null,
     ];
+    const key = `r:${r.id}`;
+    if (selecting) {
+      return h('button', { type: 'button', class: `card pick${picked.has(key) ? ' picked' : ''}`, 'aria-pressed': String(picked.has(key)), onclick: () => togglePick(key) },
+        h('span', { class: 'tick' }, picked.has(key) ? '✓' : ''), planThumb(r.room),
+        h('div', { class: 'card-body' }, h('div', { class: 'card-title' }, r.name ?? '이름 없는 방'),
+          h('div', { class: 'card-meta' }, `${s.w.toFixed(1)} × ${s.d.toFixed(1)} m · ${when(r.created_at)}`)));
+    }
     return h('article', { class: 'card' },
-      h('button', { type: 'button', class: 'card-hit', 'aria-label': `${r.name ?? '방'} 가구 놓기`, onclick: () => nav.openRoom(r.id, 'place') }, planThumb(r.room)),
+      h('button', { type: 'button', class: 'card-hit', 'aria-label': `${r.name ?? '방'} 모양 확인`, onclick: () => nav.openRoom(r.id, 'shape') }, planThumb(r.room)),
       h('div', { class: 'card-body' },
         h('div', { class: 'card-title' }, r.name ?? '이름 없는 방'),
         h('div', { class: 'card-meta' }, `${s.w.toFixed(1)} × ${s.d.toFixed(1)} m · ${s.area.toFixed(1)}㎡ · 천장 ${r.room.ceiling_height.toFixed(2)} m`),
@@ -92,6 +151,13 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
 
   function furnCard(f: FurnitureRow) {
     const { w, d, h: ht } = f.dims_m;
+    const key = `f:${f.id}`;
+    if (selecting) {
+      return h('button', { type: 'button', class: `card furn pick${picked.has(key) ? ' picked' : ''}`, 'aria-pressed': String(picked.has(key)), onclick: () => togglePick(key) },
+        h('span', { class: 'tick' }, picked.has(key) ? '✓' : ''),
+        f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '', loading: 'lazy' }) : h('div', { class: 'card-ph' }),
+        h('div', { class: 'card-body' }, h('div', { class: 'card-title' }, f.name || CAT[f.category])));
+    }
     return h('article', { class: 'card furn' },
       f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '', loading: 'lazy' }) : h('div', { class: 'card-ph' }),
       h('div', { class: 'card-body' },
@@ -108,16 +174,29 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
         supabase().from('jobs').select('id,type,status,params,error,created_at,updated_at').neq('type', 'ping')
           .in('status', ['pending', 'running', 'error']).order('created_at', { ascending: false }).limit(12),
       ]);
+      lastRooms = rooms;
+      lastFurn = furn;
+      render();
+      jobsBox(jobsRes.data as Job[] | null);
+    } catch (e) {
+      status.textContent = (e as Error).message;
+    }
+  }
+
+  function render() {
+    updateBar();
+    const rooms = lastRooms, furn = lastFurn;
+    {
       // one capture of several spots = raw material for "지점 합치기": folded away so the list shows rooms
       const isSpot = (r: RoomRow) => ((r.room.capture_group as { spots?: number } | undefined)?.spots ?? 1) > 1;
       const spots = rooms.filter(isSpot);
       roomsGrid.replaceChildren(
         ...rooms.filter((r) => !isSpot(r)).map(roomCard),
-        h('button', { type: 'button', class: 'card add', onclick: nav.newRoom }, h('span', { class: 'plus' }, '+'), '새 방 만들기'),
+        selecting ? '' : h('button', { type: 'button', class: 'card add', onclick: nav.newRoom }, h('span', { class: 'plus' }, '+'), '새 방 만들기'),
       );
       spotsBox.replaceChildren(
         ...(spots.length
-          ? [h('details', { class: 'spots' },
+          ? [h('details', { class: 'spots', open: selecting },
             h('summary', {}, `여러 지점에서 찍은 사진 ${spots.length}개 (합치기 전)`),
             h('p', { class: 'hint' }, '큰 방·ㄷ자 방은 지점마다 따로 만들어져요. 아무 지점의 [모양 확인] → [지점 합치기]로 한 방으로 합치세요.'),
             h('div', { class: 'cards' }, ...spots.map(roomCard)))]
@@ -125,11 +204,16 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
       );
       furnGrid.replaceChildren(
         ...furn.map(furnCard),
-        h('button', { type: 'button', class: 'card add', onclick: nav.addFurniture }, h('span', { class: 'plus' }, '+'), '가구 추가'),
+        selecting ? '' : h('button', { type: 'button', class: 'card add', onclick: nav.addFurniture }, h('span', { class: 'plus' }, '+'), '가구 추가'),
       );
+    }
+  }
+
+  function jobsBox(data: Job[] | null) {
+    {
       // in progress: hide helper jobs (spot alignment) and anything older than a day (stale test jobs)
       const day = Date.now() - 864e5;
-      const jobs = ((jobsRes.data ?? []) as Job[]).filter(
+      const jobs = (data ?? []).filter(
         (j) => (j.params as { mode?: string })?.mode !== 'spot_align' && Date.parse(j.created_at) > day,
       );
       making.replaceChildren(
@@ -144,11 +228,8 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
             }))]
           : []),
       );
-      status.textContent = '';
-      if (jobs.some((j) => j.status !== 'error')) timer = window.setTimeout(refresh, 4000);
-    } catch (e) {
-      status.textContent = (e as Error).message;
+      if (jobs.some((j) => j.status !== 'error') && !selecting) timer = window.setTimeout(refresh, 4000);
     }
   }
-  return { refresh };
+  return { refresh: () => { if (selecting) setSelecting(false); refresh(); } };
 }
