@@ -12,6 +12,7 @@ Axes: meters, Y-up; w = x, h = y, d = z, front = +z. Rotation only about y.
 import inspect
 import io
 import os
+import tempfile
 import time
 
 import numpy as np
@@ -182,9 +183,10 @@ def handle(sb, job):
     torch.cuda.empty_cache()
 
     jid = job['id']
-    os.makedirs('/content/out', exist_ok=True)
-    try:
-        save_views(glb, f'/content/out/{jid}_views.png')
+    try:  # debug views: /content/out on Colab, temp dir elsewhere (WSL laptop)
+        dbg = '/content/out' if os.path.isdir('/content') else os.path.join(tempfile.gettempdir(), 'furniture_out')
+        os.makedirs(dbg, exist_ok=True)
+        save_views(glb, f'{dbg}/{jid}_views.png')
     except Exception as e:  # debug only
         print('views.png failed:', e)
     out = sb.storage.from_('outputs')
