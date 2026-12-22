@@ -82,8 +82,8 @@ def mask_box(alpha, open_frac=0.03):
 
 
 def clean_mask(alpha, open_frac=0.03):
-    """0/255 mask of the item only: the largest blob after the opening (cables, stray bits gone), grown back to
-    the original outline near the blob so edges / thin chair legs attached to the body stay. None if empty."""
+    """0/255 mask of the item: the parts of the original mask connected to the largest blob after the opening
+    (separate stray bits gone; thin legs attached to the body stay). None if empty."""
     a = np.asarray(alpha, np.float32)
     m = (a > (127 if a.max() > 1.5 else 0.5)).astype(np.uint8)
     if m.sum() < 50:
@@ -94,8 +94,12 @@ def clean_mask(alpha, open_frac=0.03):
     if n < 2:
         return None
     blob = (lab == 1 + int(np.argmax(st[1:, 4]))).astype(np.uint8)
-    near = cv2.dilate(blob, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    return ((m & near) * 255).astype(np.uint8)
+    # 12/23: keep every part of the original mask connected to the body. The old "within k px of the body" cut
+    # off thin table/chair legs (TRELLIS then made legless models); only separate stray bits are dropped now.
+    n2, lab2 = cv2.connectedComponents(m)
+    keep = np.unique(lab2[blob > 0])
+    keep = keep[keep > 0]
+    return (np.isin(lab2, keep) * 255).astype(np.uint8)
 
 
 def refine(alpha, params):
