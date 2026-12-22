@@ -15,17 +15,28 @@ const svgEl = (tag: string, attrs: Record<string, string | number> = {}) => {
   return e;
 };
 
-/** Spots shot together: 360 rooms ("지점k/N") within 15 min of the newest one, newest group first. */
-function defaultGroup(rows: RoomRow[]): Set<string> {
+/** Spots shot together. 12/22: start from the room that is open (same capture group, else rooms made within
+ * 15 min of it, whatever their name: uploads from the web are named "방 ..."); without one, the newest
+ * import_360 group ("지점k/N"). */
+function defaultGroup(rows: RoomRow[], currentId?: string): Set<string> {
+  const cur = currentId ? rows.find((r) => r.id === currentId) : undefined;
+  if (cur) {
+    const g = (cur.room.capture_group as { room?: string } | undefined)?.room;
+    const t = new Date(cur.created_at).getTime();
+    const near = rows.filter((r) => g
+      ? (r.room.capture_group as { room?: string } | undefined)?.room === g
+      : Math.abs(new Date(r.created_at).getTime() - t) < 15 * 60e3);
+    if (near.length) return new Set(near.map((r) => r.id));
+  }
   const spots = rows.filter((r) => r.room.texture?.panorama_path && /지점\d+\/\d+/.test(r.name ?? '') && !(r.room as { merged_from?: unknown }).merged_from);
   if (!spots.length) return new Set();
   const t0 = new Date(spots[0].created_at).getTime();
   return new Set(spots.filter((r) => Math.abs(new Date(r.created_at).getTime() - t0) < 15 * 60e3).map((r) => r.id));
 }
 
-export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void): void {
+export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, currentId?: string): void {
   const cands = rows.filter((r) => r.room.texture?.panorama_path && !(r.room as { merged_from?: unknown }).merged_from);
-  const chosen = defaultGroup(cands);
+  const chosen = defaultGroup(cands, currentId);
   let spots: Spot[] = [];
   let sel = 1;
   let single = false; // true: move/turn only the chosen photo; false: its whole rectangle

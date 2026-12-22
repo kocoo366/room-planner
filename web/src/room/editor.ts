@@ -511,7 +511,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
       load(row);
       hooks.onRoom?.(row);
       status.textContent = '지점을 합친 새 방을 저장했어요.';
-    });
+    }, current?.id);
   };
 
   newBtn.onclick = async () => {
