@@ -22,7 +22,9 @@ def _patch_dinov3_layers():
         if layers is None:
             return self.model(pixel_values=image, return_dict=True).last_hidden_state
         hidden_states = self.model.embeddings(image, bool_masked_pos=None)
-        position_embeddings = self.model.rope_embeddings(image)
+        # transformers 5.2x renamed rope_embeddings -> rotary_emb (WSL laptop got a newer one than Colab, 12/22)
+        rope = getattr(self.model, 'rope_embeddings', None) or getattr(self.model, 'rotary_emb')
+        position_embeddings = rope(image)
         for layer_module in layers:
             hidden_states = layer_module(hidden_states, position_embeddings=position_embeddings)
         # parameter-free norm, as upstream (do not use the backbone's trained final LayerNorm)
