@@ -422,6 +422,15 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
           try {
             await deleteFurniture(f);
             furniture = furniture.filter((x) => x.id !== f.id);
+            // 12/22 bug: copies already placed in the room stayed on screen -> remove them too
+            const gone = placed.filter((q) => q.f.id === f.id);
+            gone.forEach(removePlaced);
+            if (gone.length) {
+              dirty = true;
+              status.textContent = `놓여 있던 ${gone.length}개도 뺐어요. [저장]하면 배치안에서도 빠져요.`;
+              renderSide();
+              recheck();
+            }
             renderCatalog();
           } catch (e) {
             warnBox.textContent = (e as Error).message;

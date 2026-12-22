@@ -50,6 +50,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
   // 12/22: 360 photo on a tripod -> pick the item, size from the tripod height (no tape)
   let tripodCm: Record<'w' | 'd' | 'h', number> | null = null;
   let tripodH = 0;
+  let tripodView: unknown = null;
   const panoInput = h('input', { type: 'file', accept: 'image/jpeg,image/*', style: 'display:none' });
   panoInput.addEventListener('change', async () => {
     const f = panoInput.files?.[0];
@@ -61,8 +62,9 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
     await setPhoto([pick.photo]);
     tripodCm = { w: Math.round(pick.dims.w * 100), d: Math.round(pick.dims.d * 100), h: Math.round(pick.dims.h * 100) };
     tripodH = pick.tripod;
+    tripodView = pick.view;
     for (const k of ['w', 'd', 'h'] as const) dimInputs[k].value = String(tripodCm[k]);
-    defaultNote.textContent = `360 사진에서 잰 크기예요 (삼각대 ${pick.tripod.toFixed(2)} m 기준, 깊이는 종류별 비율로 추정). 다르면 고쳐 넣으세요.`;
+    defaultNote.textContent = `360 사진에서 잰 대략의 크기예요 (삼각대 ${pick.tripod.toFixed(2)} m 기준). 그대로 두면 3D 만들 때 가구 윤곽으로 다시 재서 맞춰요 (전선 등 제외, 깊이는 종류별 비율로 추정). 직접 고치면 고친 값을 써요.`;
     status.textContent = '';
   });
   const panoBtn = h('button', { type: 'button', class: 'btn', onclick: () => panoInput.click() }, '🌐 360 사진에서 고르기');
@@ -102,7 +104,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
           // any default used -> prior; untouched 360 measurement -> tripod_360
           dims_source: tripodCm && (['w', 'd', 'h'] as const).every((k) => Number(dimInputs[k].value) === tripodCm![k])
             ? 'tripod_360' : userCount === 3 ? 'user' : 'prior_048',
-          ...(tripodCm ? { tripod_height_m: tripodH } : {}),
+          ...(tripodCm ? { tripod_height_m: tripodH, pano_view: tripodView, depth_ratio: defaultDims(category).d / defaultDims(category).w } : {}),
         },
         paths,
       );

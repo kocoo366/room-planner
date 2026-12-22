@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { h } from '../shared/dom';
 import { measureBox, type Measured, type V3 } from './measure';
 
-export interface PanoPick { photo: File; dims: Measured; tripod: number }
+export interface PanoPick { photo: File; dims: Measured; tripod: number; view: { dir: [number, number, number]; fov_deg: number; size: number } }
 
 const TRIPOD_KEY = 'rp.tripod_m';
 
@@ -171,7 +171,7 @@ export function openPanoPicker(file: File, depthRatio: () => number): Promise<Pa
         return;
       }
       const cm = (v: number) => Math.round(v * 100);
-      info.replaceChildren(h('b', {}, `가로 ${cm(result.w)} · 높이 ${cm(result.h)} cm`), ` · 깊이 ${cm(result.d)} (종류별 비율로 추정) · 거리 ${result.dist.toFixed(1)} m`,
+      info.replaceChildren(h('b', {}, `대략 가로 ${cm(result.w)} · 높이 ${cm(result.h)} cm`), ` · 깊이 ${cm(result.d)} (추정) · 거리 ${result.dist.toFixed(1)} m · 3D 만들 때 가구 윤곽으로 다시 재요 (전선 등 제외)`,
         result.dist > 3 ? h('span', { class: 'warn-text' }, ' — 3 m보다 멀어요: 가까이(1.5~2 m)서 찍으면 더 정확해요') : '');
       okBtn.disabled = false;
     }
@@ -204,7 +204,11 @@ export function openPanoPicker(file: File, depthRatio: () => number): Promise<Pa
         r.dispose();
         if (!b) return close(null);
         localStorage.setItem(TRIPOD_KEY, tripodIn.value);
-        close({ photo: new File([b], 'pano-crop.jpg', { type: 'image/jpeg' }), dims: result!, tripod: Number(tripodIn.value) });
+        close({
+          photo: new File([b], 'pano-crop.jpg', { type: 'image/jpeg' }), dims: result!, tripod: Number(tripodIn.value),
+          // crop camera, so the worker can measure again from the item's own outline (rough box, cables)
+          view: { dir: [c.x, c.y, c.z], fov_deg: cam.fov, size: 1024 },
+        });
       }, 'image/jpeg', 0.92);
     };
   });

@@ -133,6 +133,23 @@ def handle(sb, job):
     key = src[len('inputs/'):]
     img = Image.open(io.BytesIO(sb.storage.from_('inputs').download(key))).convert('RGB')
 
+    measured = None
+    if p.get('dims_source') == 'tripod_360' and p.get('pano_view'):
+        # 12/22: crop of a tripod 360 photo -> size again from the item's own outline (the user's box is rough)
+        try:
+            import numpy as np
+            from pipelines import furniture_measure
+            rg = _pipe.rembg_model(img)  # BiRefNet, RGBA
+            alpha = np.array(rg.convert('RGBA'))[..., 3]
+            view = {**p['pano_view'], 'size': alpha.shape[1]}  # box in alpha pixels (square crop, any scale)
+            m, box = furniture_measure.refine(alpha, {**p, 'pano_view': view})
+            print(f'  outline box {box} -> {m} (picker {dims})', flush=True)
+            if m:
+                measured = {'picker': dims, 'outline': m, 'box': box}
+                dims = {k: m[k] for k in ('w', 'd', 'h')}
+        except Exception as e:  # keep the picker's numbers
+            print(f'  outline measure skipped: {e}', flush=True)
+
     t0 = time.time()
     cut = _pipe.preprocess_image(img)  # BiRefNet bg removal + crop (RGBA)
     try:
@@ -172,5 +189,5 @@ def handle(sb, job):
     return {
         'version': 1, 'glb_path': glb_path, 'thumb_path': thumb_path, 'dims_m': dims, 'tri_count': tri_count,
         'gen_seconds': gen_seconds, 'furniture_id': row['id'], 'pipeline_type': ptype, 'texture_size': tex,
-        'glb_bytes': len(data), 'normalize': info,
+        'glb_bytes': len(data), 'normalize': info, 'measured': measured,
     }
