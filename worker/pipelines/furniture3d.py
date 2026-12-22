@@ -18,7 +18,8 @@ import numpy as np
 import torch
 from PIL import Image
 
-PIPELINE_TYPE = '1024_cascade'  # T02: 512 loses thin parts; fallback on OOM
+PIPELINE_TYPE = os.environ.get('FURNITURE_PIPELINE', '1024_cascade')  # T02: 512 loses thin parts; fallback on OOM
+# 12/22: home laptop (RTX 2060 6 GB, WSL2) runs FURNITURE_PIPELINE=512 (1024_cascade peaks 7.3 GB)
 FALLBACK_TYPE = '512'
 SEED = 42
 MAX_GLB_BYTES = 2 * 1024 * 1024

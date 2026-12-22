@@ -13,8 +13,8 @@ import subprocess
 import sys
 import time
 
-TRELLIS_DIR = '/content/TRELLIS.2'
-MODEL_DIR = '/content/trellis2-4b'
+TRELLIS_DIR = os.environ.get('TRELLIS_DIR', '/content/TRELLIS.2')
+MODEL_DIR = os.environ.get('TRELLIS_MODEL_DIR', '/content/trellis2-4b')
 CACHE = '/content/drive/MyDrive/room-planner/trellis_ext.tar.gz'
 WORKER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY_DEPS = ('imageio imageio-ffmpeg tqdm easydict opencv-python-headless trimesh "transformers>=4.56" kornia timm zstandard plyfile '
@@ -47,7 +47,8 @@ def restore_or_build():
 
 def download_model(hf_token):
     from huggingface_hub import HfApi, login, snapshot_download
-    login(token=hf_token, add_to_git_credential=False)
+    if hf_token:  # else: token cached by `hf auth login` (WSL laptop)
+        login(token=hf_token, add_to_git_credential=False)
     HfApi().auth_check('facebook/dinov3-vitl16-pretrain-lvd1689m')  # gated: raises if not approved
     snapshot_download('microsoft/TRELLIS.2-4B', local_dir=MODEL_DIR)
     cfg_path = f'{MODEL_DIR}/pipeline.json'
@@ -77,9 +78,11 @@ def load_pipeline():
     return pipe
 
 
-def prepare(hf_token):
+def prepare(hf_token, local=False):
+    """local=True: extensions already built by worker/setup_wsl.sh (no Colab Drive cache)."""
     t0 = time.time()
-    restore_or_build()
+    if not local:
+        restore_or_build()
     download_model(hf_token)
     pipe = load_pipeline()
     print(f'TRELLIS.2 ready in {time.time() - t0:.0f}s', flush=True)
