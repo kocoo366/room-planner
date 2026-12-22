@@ -294,6 +294,8 @@ Cutlines:
 
 - 12/22 3DGS start (P0): data found in C:/dev/insta360: 대표이사실_01.mp4 = ERP 6016x3008, 29.97 fps, 23.9 s (good pilot); 대표이사실_02.mp4 broken (44 bytes), VID_..._025.mp4 incomplete (no moov: export unfinished); 3 tripod photos IMG_20261222_1127..1128 (020-022, same space presumably); camera also holds VID 023/024/025 .insv. P0 = user runs OOOSplat on the home laptop (RTX 2060 = CC 7.5, needs NVIDIA driver >= 580 for CUDA COLMAP, else CPU). Next: P0 result (registration %, time, look) -> P1 scripts on a branch (needs standalone COLMAP/FFmpeg on a dev machine).
 
+- 12/22 P0 result (OOOSplat 0.9.2, home laptop RTX 2060 Max-Q 6 GB, 대표이사실_01.mp4 23.9 s ERP): COLMAP registered 144/144 frames (100 %, one model; incremental mapper 2.4 min) -> 864 cubemap faces -> Brush 1.0.0 (Vulkan, quality=fast, 512 px faces, 12k steps) 6 min 17 s, 1,096,196 splats (cap 1.14 M from 6 GB) -> final.ply. Logged part 17:04-17:14 ~10 min (frame extraction / feature matching not in the pasted log). Registration passes (>= 80 %). Left for P0: look (path, inside, top view, white wall/glass/column), output folder (sparse/0 + final.ply for P1), CUDA or CPU COLMAP. Next: P1 on a branch.
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
