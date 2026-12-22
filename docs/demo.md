@@ -2,43 +2,52 @@
 
 **URL:** https://kocoo366.github.io/room-planner/ . The header shows the commit (`v<sha>`), so you can confirm the deployed version.
 **Devices:**
-- Insta360 X4 Air on a 1.4 m tripod (room capture).
-- Laptop/PC: browser for the app, import program, room worker.
-- Phone or PC (furniture photos).
-- Colab free T4 (furniture 3D, depth check).
-- Main devices: laptop + 360 camera, for capture, merge, editing and the demo.
-- Tablet (T20): secondary only (viewer, optional guided capture). Decided 12/21.
+- Insta360 X4 Air on a 1.4 m tripod (room and furniture capture).
+- Laptop (home, RTX 2060): browser for the app, `import_360.py`, room worker (`worker/local_worker.py`).
+- Colab free T4: furniture 3D (`worker/worker.ipynb`).
+- Phone (optional): furniture photo.
+- Tablet T20: secondary only (viewer). Decided 12/21.
 
 ## Core value
 No floor plan and no tape measure: capture the room, photograph the furniture, place it in 3D.
 
+## Before the demo (checklist, ~20 min ahead)
+1. **Laptop room worker** updated and running:
+   `git pull` → `.venv\Scripts\python.exe -m pip install transformers==5.27.1` (once) → `.venv\Scripts\python.exe worker\local_worker.py`. The output shows `HorizonNet ready on cuda` and `worker started`. Only one room worker at a time (office PC worker off).
+2. **Colab**: open `worker/worker.ipynb` from GitHub, T4 GPU, Run all. The last cell prints `worker started; handlers=['furniture3d', 'ping']` (`ROOM = False` by default). Keep the tab open.
+3. **App**: open the URL, check the header sha = latest commit. [연결 테스트] (도구) → ping comes back "done".
+4. **Camera**: charged, in-camera stitching ON, tripod at 1.4 m. USB mode "file transfer" for room import (never install the WinUSB driver on 2E1A:1005).
+5. **Prepared data** (fallback if live capture fails): meeting room 2 (3 spots, merged 3.60 x 4.25 m, glass door found), the U lounge merge (f2803d67), furniture: air purifier from a tripod 360 photo (42.5 x 25 x 65 cm vs real 45 x 24 x 63), meeting chair.
+6. No people in the photos (delete or re-shoot).
+
 ## Scenario (about 10 min)
-1. **Room capture (360).**
-   1. Put the camera on the 1.4 m tripod in the room and take one photo. In-camera stitching must be ON.
-   2. Plug the camera into the PC.
-   3. `scripts/import_360.py` finds the DCIM drive, groups the photos by time, uploads them and creates the jobs.
-   4. After about 5 s per photo on the local worker, the room appears in **방 편집**.
+1. **Home "내 공간"** (first screen): the three steps (방 만들기 → 모양 확인 → 가구 놓기), "만드는 중" (jobs in progress and which worker they need), room cards with plan thumbnail, size, area, ceiling; my furniture.
+2. **New room (360)**: [+ 새 방 만들기] → method cards (360 camera recommended).
+   1. Tripod in the room, one photo per spot (big / U rooms: 2 per rectangle).
+   2. Plug the camera in; `scripts/import_360.py` finds the DCIM drive, groups the photos by time and uploads them.
+   3. The laptop worker makes each room in seconds (+ depth check, + door/window suggestions); the card appears on the home screen.
    - Meeting room result: 1.3-3.0 % mean wall error.
-2. **Room editor (M3).**
-   1. Show the plan and the 3D shell with the photo projected on the walls.
-   2. Drag a corner or type a wall length; use undo.
-   3. "직각으로 정리" (square up). Doors and windows. A low-confidence room asks for one wall length.
-3. **Several spots (stage 3).** In **방 편집 → 지점 합치기**:
-   1. The meeting room's 3 spots are merged automatically into 4.30 x 3.60 m.
-   2. U-shaped lounge: each rectangle shows its photo unfolded on the plan. Move or turn a rectangle (or one photo) by hand, then "합쳐서 새 방 저장".
-4. **Furniture (M4).**
-   1. **가구 등록**: one photo, category, and size. Missing sizes are filled with 048 medians, for example desk 1.40 x 0.82 x 0.74.
-   2. The Colab worker runs BiRefNet -> TRELLIS.2 -> a GLB under 2 MB, in about 4-5 min.
-5. **Layout (M5).**
-   1. **가구 배치**: pick the room and add the furniture.
-   2. Drag it (5 cm snap) and rotate it in 15 or 90 degree steps.
-   3. Collisions and aisles narrower than 0.9 m are shown in colour.
-   4. Save. "방 안에서 보기" walks through the capture spots.
+3. **Step 1 모양 확인** (card → plan):
+   1. Plan + 3D preview with the photo; drag a corner or type a wall length; undo; "직각으로 정리".
+   2. **[문·창문 자동 찾기]**: doors/windows suggested from the 360 photo (dashed); wrong ones deleted by tapping the wall.
+   3. **[지점 합치기]**: several spots → one room (meeting room automatic: 4.30 x 3.60; U lounge: each rectangle shows its photo, move/turn by hand, save).
+   4. [다음: 가구 놓기 →].
+4. **Furniture** ([+ 새 가구] in the place step, or home [+ 가구 추가]):
+   1. **[🌐 360 사진에서 고르기]**: the tripod 360 photo of the item (1.5-2 m away) → drag to look around → box the item roughly → rough size at once → [이 가구로].
+   2. Colab: background removal → the outline is cleaned (cables dropped) and the size is measured again from it (tripod height) → TRELLIS.2 → GLB ≤ 2 MB, about 3-7 min.
+   3. Alternative: a phone photo + sizes typed in (blank = AI Hub 048 median, last resort).
+5. **Step 2 가구 놓기**:
+   1. Room size, area, ceiling, doors/windows and every wall length are shown.
+   2. Tap a furniture item → placed in the middle; drag (5 cm snap), rotate 15 / 90°, [방에서 치우기] (furniture stays in 내 가구).
+   3. Collisions and aisles < 0.9 m in colour; save the layout.
+   4. **[방 안에서 보기]**: stand at a capture point (photo exact), tap the floor to walk; the photo fades to plain walls away from the capture point; blue rings = capture points.
+   5. **[내보내기]**: room only / furniture only / room + layout as GLB (opens in Blender, Windows 3D Viewer); ⤓ = one furniture model.
+6. **Housekeeping**: home [선택] → tick rooms/furniture → [삭제] (tap twice). Deleting furniture is only here.
 
 ## AI Hub data fusion
 - **048 (indoor spaces 3D, office S06, 46 spaces, labels only):**
-  - Furniture default sizes per category (`data/derived/furniture_dims.json`).
-  - Ceiling-height prior: median 2.845 m (`room_priors.json`). It is used as the second scale cue (M2). Agreement between the cues sets the confidence shown to the user.
+  - Ceiling-height prior: median 2.845 m (`room_priors.json`). Second scale cue (M2); agreement between the cues sets the confidence shown to the user.
+  - Furniture default sizes per category (`data/derived/furniture_dims.json`): only the last resort now (the tripod measurement replaces them), and the depth/width ratio for the one-view depth estimate.
 - **35 (large/medium objects 2D-3D):** renders with camera parameters are the ground truth for Q1. One view is generated and the hidden views are scored.
 
 ## Evaluation summary (details: docs/eval.md)
@@ -49,22 +58,26 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 - **Q2 room size:**
   - 360 tripod: 1.3-3.0 % mean wall error on the meeting room. The guided tablet capture gave 4.8-13.9 %.
   - Large open lounge: built-ins are read as walls (about 0.6x). A depth check (MoGe-2) cuts the main-room error from 35 % to 8 % (3 photos) and leaves the closed room unchanged.
+- **Furniture size from the tripod photo** (one item, 12/22): air purifier 42.5 x 25 x 65 cm vs 45 x 24 x 63 (-6 / +4 / +3 %).
 
 ## Architecture (free tier only)
 - Web: Vite + TS + Three.js on GitHub Pages.
 - Queue: Supabase `jobs` table.
 - Workers:
-  - Local PC: room_layout with HorizonNet on CPU.
-  - Colab T4: furniture3d with TRELLIS.2.
+  - Laptop: room_layout (HorizonNet, depth check, door/window suggestions) on the RTX 2060.
+  - Colab T4: furniture3d (BiRefNet, outline size, TRELLIS.2).
 - No tunnels: workers poll the queue, so a dropped worker only leaves jobs pending.
 
 ## Licenses / notes
-- HorizonNet, BiRefNet and TRELLIS.2 are MIT.
+- HorizonNet, BiRefNet and TRELLIS.2 are MIT. Grounding DINO tiny (doors/windows) is Apache-2.0.
 - TRELLIS.2's DINOv3 conditioner is under the DINOv3 License (gated).
 - MoGe-2 weights are **CC BY-NC-SA 4.0 (non-commercial only)**. They are used in a separate module (`worker/pipelines/depth_check.py`) and must be replaced before any commercial use.
 - Photos with people are not uploaded.
 
 ## If something fails during the demo
-- A job stays `pending`: the worker is not running. Start it again (worker/README.md, "Start / restart").
+- A job stays `pending` ("만드는 중" says which worker): start that worker again (worker/README.md).
+- A door/window search errors with "need >= 6 up-row photos": the laptop worker runs old code → `git pull`, restart.
 - Colab disconnects: re-run all cells. Pending jobs wait, nothing is lost.
-- Room shape is wrong: fix it in **방 편집** (move a wall or type its length). This manual fallback is designed into the app.
+- Room shape is wrong: fix it in **1 모양 확인** (move a wall or type its length). This manual fallback is designed into the app.
+- Furniture size looks wrong: type the sizes in the 가구 추가 form before [3D 가구 만들기] (typed values are used as they are).
+- Live capture fails: use the prepared rooms/furniture (checklist 5).

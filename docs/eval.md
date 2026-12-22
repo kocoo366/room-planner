@@ -88,3 +88,13 @@ Limits:
 - One photo sees one convex region.
 - Built-ins (benches, counters) and dropped-ceiling edges are read as walls by the layout network. The 12/21 check showed that these walls were only 2.7-3.7 m from the camera, so the error is not caused by distance resolution.
 - Rectangles of an open plan are placed by hand.
+
+## Furniture size from a tripod 360 photo (12/22)
+- Method: 360 photo with the camera on a 1.4 m tripod, 1.5-2 m in front of the item; the user boxes the item roughly; on Colab the BiRefNet outline is cleaned (thin parts such as a power cable removed) and measured: floor-contact rays (tripod height) give width and distance, the top edge gives height, depth = width x the 048 depth/width ratio of the category (estimate).
+
+| item | truth (cm) | rough box (cm) | outline (cm) | error w / d / h |
+|---|---|---|---|---|
+| air purifier | 45 x 24 x 63 | 65 x 38 x 63 (box included the cable) | 42.5 x 25 x 65 | -6 % / +4 % / +3 % |
+
+- One item only. Limit: items that touch or overlap others (a table surrounded by chairs, things on top) come out as one blob; the outline check then falls back to the rough box.
+
