@@ -95,16 +95,19 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       return cb;
     };
     list.replaceChildren(
-      h('h3', {}, '사각형 (눌러서 고르기 · 고른 것만 사진이 진하게 보여요)'),
+      h('h3', {}, '합칠 지점 (눌러서 고르기 · 체크를 끄면 합치기에서 빠져요)'),
       ...groups.map((key) => {
         const members = spots.map((_, i) => i).filter((i) => rectKey(i) === key);
         const first = members[0];
+        // 12/22 bug: a spot without a rectangle (web uploads) had no checkbox -> could not be taken out
+        const lone = members.length < 2 ? cands.find((c) => c.id === spots[first].id) : undefined;
         const head = h('div', { class: `mg-item${key === selKey && !single ? ' on' : ''}` },
+          lone ? pick(lone) : '',
           h('span', { class: 'mg-dot', style: `background:${groupColor(first)}` }),
-          h('span', { class: 'mg-name' }, `${key < 100 ? `사각형 ${key} (함께)` : `지점 ${first + 1}`}`),
+          h('span', { class: 'mg-name' }, `${key < 100 ? `사각형 ${key} (함께)` : `지점 ${first + 1} · ${(lone?.name ?? '').replace(/^360 /, '')}`}`),
           h('button', { type: 'button', class: 'btn small', onclick: (e: Event) => { e.stopPropagation(); turn(first, false); } }, '90° 회전'),
         );
-        head.addEventListener('click', () => { sel = first; single = false; render(); });
+        head.addEventListener('click', (e) => { if ((e.target as Element).tagName !== 'INPUT') { sel = first; single = false; render(); } });
         const rows = members.length < 2 ? [] : members.map((i) => {
           const r = cands.find((c) => c.id === spots[i].id)!;
           const row = h('div', { class: `mg-item mg-sub${single && i === sel ? ' on' : ''}` }, pick(r),
