@@ -17,6 +17,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 2. **Furniture worker (one of):**
    - Colab: open `worker/worker.ipynb` from GitHub, T4 GPU, Run all. The last cell prints `worker started; handlers=['furniture3d', 'ping']` (`ROOM = False` by default). Keep the tab open.
    - Home laptop (if the WSL setup passed its first test): Ubuntu window → `~/rp-venv/bin/python ~/room-planner/worker/furniture_worker.py` → `pipeline: 512`, `worker started`. Room and furniture jobs then share the 6 GB GPU: avoid making a room while a furniture item is generating.
+   - **Laptop GPU rule:** no long job (video SfM, room mesh, 3DGS) running or planned during the demo; C: >= 10 GB free (worker/README "one GPU for everything").
 3. **App**: open the URL, check the header sha = latest commit. Top bar ⚙ → [연결 테스트] → ping comes back "done".
 4. **Camera**: charged, in-camera stitching ON, tripod at 1.4 m. USB mode "file transfer" for room import (never install the WinUSB driver on 2E1A:1005).
 5. **Prepared data** (fallback if live capture fails): meeting room 2 (3 spots, merged 3.60 x 4.25 m, glass door found), the U lounge merge (f2803d67), furniture: air purifier from a tripod 360 photo (42.5 x 25 x 65 cm vs real 45 x 24 x 63), meeting chair.
