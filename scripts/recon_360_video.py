@@ -26,6 +26,7 @@ def main():
     ap.add_argument('--video', required=True)
     ap.add_argument('--spots', nargs='*', default=[])
     ap.add_argument('--rooms', nargs='*', default=[], help='room id per spot (same order), to compare/align')
+    ap.add_argument('--publish', action='store_true', help='write each spot pose into its room (room.recon_pose) for the merge screen; needs --rooms')
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
     ap.add_argument('--tripod', type=float, default=float(os.environ.get('TRIPOD_HEIGHT_M', 1.4)))
@@ -58,6 +59,7 @@ def main():
     print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
 
     vids = [os.path.splitext(n)[0] for n in video]
+    print(f'COLMAP: features -> matching -> {a.mapper} mapper (no output until each step ends; see recon.log)', flush=True)
     rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log, gpu=gpu, mapper=a.mapper)
     images = sfm.read_images(rec['model_txt'])
     poses = sfm.frame_poses(images)
@@ -73,6 +75,9 @@ def main():
     with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
         json.dump(res, fh, ensure_ascii=False, indent=1)
     print(json.dumps(res, ensure_ascii=False, indent=1))
+    if a.publish:
+        ids = align.publish(res, a.tag)
+        print(f'published recon_pose to {len(ids)} room(s): {ids}' if ids else 'nothing published (no --rooms / no reference spot)')
 
 
 if __name__ == '__main__':

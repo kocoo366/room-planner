@@ -4,7 +4,7 @@ import { h } from '../shared/dom';
 import { createRoom, type RoomRow } from '../api/rooms';
 import { createJob, outputUrl, waitForJob } from '../api/client';
 import { spotPhoto, type SpotPhoto } from './spot-photo';
-import { autoAlign, autoShift, mergeSpots, placed, rectOf, spotOutline, type KnownPose, type Spot } from './merge';
+import { autoAlign, autoShift, mergeSpots, placed, rectOf, reconKnown, spotOutline, type KnownPose, type PoseSource, type Spot } from './merge';
 import type { Vec2 } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -198,6 +198,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
     edits++;
     sel = i;
     single = one;
+    for (const j of moving()) spots[j] = { ...spots[j], source: 'manual' };
     // 90 deg around the chosen photo's camera: it stays in place, nothing jumps
     const c = placed(spots[i]).cam;
     for (const j of moving()) {
@@ -223,18 +224,35 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
     const my = ++runId;
     const edits0 = edits;
     const base = spots.map((s) => ({ ...s, k: 0, dx: 0, dz: 0 }));
-    spots = autoAlign(base);
-    photoNote = '사진 비교 중… (방 워커)';
+    // 1st choice (12/23): poses from the 360 video SfM, stored in the spot rooms -> no worker job needed
+    const video = reconKnown(base);
+    const nv = video.slice(1).filter(Boolean).length;
+    const mark = (known: (KnownPose | null)[], kind: (i: number) => PoseSource) => {
+      spots = autoAlign(base, known).map((s) => {
+        const i = base.findIndex((b) => b.id === s.id);
+        return { ...s, source: i === 0 ? 'reference' : kind(i) };
+      });
+    };
+    if (nv === base.length - 1) {
+      mark(video, () => 'video');
+      photoNote = `영상으로 맞춘 지점 ${nv}/${nv}개`;
+      autoBtn.disabled = false;
+      render();
+      return;
+    }
+    spots = autoAlign(base, video);
+    photoNote = nv ? `영상으로 맞춘 지점 ${nv}개 · 나머지 사진 비교 중… (방 워커)` : '사진 비교 중… (방 워커)';
     render();
     try {
       const job = await createJob('room_layout', { mode: 'spot_align', room_ids: base.map((s) => s.id) });
       const done = await waitForJob(job.id, () => {}, 2000, 90_000);
       if (done.status !== 'done') throw new Error(done.error ?? done.status);
       const poses = ((done.result as { poses?: (KnownPose & { room_id: string; ok: boolean })[] })?.poses ?? []);
-      const known = base.map((s) => {
+      const photo = base.map((s) => {
         const p = poses.find((q) => q.room_id === s.id);
         return p && p.ok ? { k: p.k, dx: p.dx, dz: p.dz } : null;
       });
+      const known = base.map((_, i) => video[i] ?? photo[i]);
       const n = known.slice(1).filter(Boolean).length;
       if (my !== runId) return; // a newer run (other spots chosen) is under way
       if (edits !== edits0) {
@@ -243,10 +261,12 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       }
       if (!n) {
         photoNote = '사진으로 확실히 맞춘 지점 없음 · 벽 모양으로 맞춤 (확인 필요)';
+        spots = spots.map((s, i) => ({ ...s, source: i === 0 ? 'reference' : 'walls' }));
         return; // keep the wall placement already shown: no second jump
       }
-      spots = autoAlign(base, known);
-      photoNote = `사진으로 맞춘 지점 ${n}/${base.length - 1}개${n < base.length - 1 ? ' · 나머지는 벽 모양으로 맞춤 (확인 필요)' : ''}`;
+      mark(known, (i) => (video[i] ? 'video' : photo[i] ? 'photo' : 'walls'));
+      const np = n - nv;
+      photoNote = `${nv ? `영상으로 맞춘 지점 ${nv}개 · ` : ''}사진으로 맞춘 지점 ${np}개${n < base.length - 1 ? ' · 나머지는 벽 모양으로 맞춤 (확인 필요)' : ''}`;
     } catch (e) {
       photoNote = `사진 비교 실패 → 벽 모양으로 맞춤 (방 워커가 켜져 있는지 확인)`;
       console.warn('spot_align', e);
@@ -277,6 +297,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
   });
   svg.addEventListener('pointermove', (e) => {
     if (!drag) return;
+    for (const j of moving()) if (spots[j].source !== 'manual') spots[j] = { ...spots[j], source: 'manual' };
     const [x, z] = toPlan(e);
     const mx = Math.round((x - drag.x) / 0.05) * 0.05;
     const mz = Math.round((z - drag.z) / 0.05) * 0.05;

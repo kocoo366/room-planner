@@ -17,9 +17,7 @@ def _wrap(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
-def fetch_rooms(ids: list[str]) -> dict:
-    if not ids:
-        return {}
+def _client():
     root = os.path.join(os.path.dirname(__file__), '..', '..', '..')
     env = {}
     # web/.env (dev PC) or worker/.env (laptop worker); values are only passed to the client, never printed
@@ -32,10 +30,18 @@ def fetch_rooms(ids: list[str]) -> dict:
     url = env.get('VITE_SUPABASE_URL') or env.get('SUPABASE_URL')
     key = env.get('VITE_SUPABASE_ANON_KEY') or env.get('SUPABASE_SERVICE_KEY')
     if not (url and key):
+        return None
+    from supabase import create_client
+    return create_client(url, key)
+
+
+def fetch_rooms(ids: list[str]) -> dict:
+    if not ids:
+        return {}
+    sb = _client()
+    if sb is None:
         print('no Supabase settings (web/.env or worker/.env): --rooms comparison skipped')
         return {}
-    from supabase import create_client
-    sb = create_client(url, key)
     rows = sb.table('rooms').select('id,name,room').in_('id', ids).execute().data
     return {r['id']: r['room'] for r in rows}
 
@@ -133,3 +139,28 @@ def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], t
         out['reference_spot'] = ref
     out['spots'] = spot_out
     return out
+
+
+def publish(res: dict, tag: str) -> list[str]:
+    """Write each registered spot's pose into its room (room.recon_pose, contract addition 12/23) so the web merge
+    starts from it. Relative to the reference spot's room, same convention as the merge (k quarter turns, dx/dz)."""
+    ref_spot = res.get('reference_spot')
+    if not ref_spot:
+        return []
+    sb = _client()
+    if sb is None:
+        raise RuntimeError('no Supabase settings (worker/.env or web/.env)')
+    ref_id = res['spots'][ref_spot]['room_id']
+    done = []
+    for s, v in res['spots'].items():
+        if 'room_id' not in v:
+            continue
+        pose = {'source': 'video_sfm', 'tag': tag, 'ref_room_id': ref_id,
+                'k': 0 if s == ref_spot else v['k'], 'dx': 0.0 if s == ref_spot else v['dx'],
+                'dz': 0.0 if s == ref_spot else v['dz'], 'turn_residual_deg': v['turn_residual_deg'],
+                'scale_m_per_unit': res['scale_m_per_unit']}
+        row = sb.table('rooms').select('room').eq('id', v['room_id']).single().execute().data
+        room = {**row['room'], 'recon_pose': pose}
+        sb.table('rooms').update({'room': room}).eq('id', v['room_id']).execute()
+        done.append(v['room_id'])
+    return done

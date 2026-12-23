@@ -20,11 +20,16 @@ SIDE_PAIRS_ALL = [(a, b) for a in range(4) for b in range(4)] + [(4, 4)]
 
 def run(cmd: list[str], log):
     t = time.time()
+    if cmd[1] != 'model_converter':
+        print(f'  {cmd[1]} ...', end='', flush=True)
     p = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
     log.write(' '.join(cmd) + '\n' + p.stdout[-4000:] + p.stderr[-8000:] + '\n')
     log.flush()
     if p.returncode != 0:
+        print(' failed', flush=True)
         raise RuntimeError(f'{os.path.basename(cmd[0])} {cmd[1]} failed ({p.returncode}); see log')
+    if cmd[1] != 'model_converter':
+        print(f' {time.time() - t:.0f} s', flush=True)
     return time.time() - t
 
 

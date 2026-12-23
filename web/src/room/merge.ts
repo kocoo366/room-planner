@@ -12,7 +12,10 @@ export interface Spot {
   k: number; // quarter turns applied (CCW in the plan's angle convention)
   dx: number;
   dz: number;
+  /** how the pose was found (12/23): video = 360 video SfM, photo = floor/ceiling match, walls = wall voting */
+  source?: PoseSource;
 }
+export type PoseSource = 'reference' | 'video' | 'photo' | 'walls' | 'manual';
 
 export interface PanoRef {
   path: string;
@@ -20,6 +23,7 @@ export interface PanoRef {
   pano_forward: Vec2;
   /** which captured rectangle the photo belongs to (import_360 --per-rect), null if unknown */
   rect?: number | null;
+  pose_source?: PoseSource;
 }
 
 /** Plan angle of a direction (x, z): atan2(x, -z), the worker's lon convention. */
@@ -230,6 +234,26 @@ export function rectOf(s: Spot): number | null {
 
 /** Pose of a spot found from the photos (worker spot_align: floor/ceiling correlation). */
 export type KnownPose = { k: number; dx: number; dz: number };
+
+/**
+ * Spot poses from the 360 video SfM (scripts/recon_360_video.py --publish writes room.recon_pose into each spot
+ * room: k / dx / dz relative to ref_room_id, same convention as KnownPose). Re-expressed relative to spots[0]
+ * (which the merge keeps fixed); null where a spot has none or belongs to another reconstruction.
+ */
+export type ReconPose = KnownPose & { ref_room_id: string; source: 'video_sfm'; tag?: string; turn_residual_deg?: number };
+export function reconKnown(spots: Spot[]): (KnownPose | null)[] {
+  const rp = (s: Spot) => (s.room as RoomJson & { recon_pose?: ReconPose }).recon_pose ?? null;
+  const ref = rp(spots[0])?.ref_room_id;
+  if (!ref) return spots.map(() => null);
+  const p0 = rp(spots[0])!; // spots[0] in the ref frame (identity when it is the reference)
+  return spots.map((s, i) => {
+    const p = rp(s);
+    if (i === 0 || !p || p.ref_room_id !== ref) return null;
+    // ref frame -> spots[0] frame: q = rot(x - d0, -k0)
+    const [dx, dz] = rot([p.dx - p0.dx, p.dz - p0.dz], 4 - (p0.k % 4));
+    return { k: (((p.k - p0.k) % 4) + 4) % 4, dx: round(dx), dz: round(dz) };
+  });
+}
 
 /** Spot 1 fixed; spots with a photo-based pose keep it, the others get heading turns + wall voting. */
 export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot[] {
@@ -468,6 +492,7 @@ export function mergeSpots(spots: Spot[]): RoomJson {
     camera_position: [round(P[i].cam[0] - mx), P[i].cam[1], round(P[i].cam[2] - mz)],
     pano_forward: [round(P[i].fwd[0], 4), round(P[i].fwd[1], 4)],
     rect: rectOf(s),
+    ...(s.source ? { pose_source: s.source } : {}),
   }));
   const base = spots[0].room;
   const H = spots.reduce((a, s) => a + s.room.ceiling_height, 0) / spots.length;
@@ -479,6 +504,6 @@ export function mergeSpots(spots: Spot[]): RoomJson {
     scale: base.scale,
     texture: { panorama_path: panoramas[0].path, camera_position: panoramas[0].camera_position, pano_forward: panoramas[0].pano_forward, panoramas } as RoomJson['texture'],
     user_corrected: false,
-    merged_from: spots.map((s) => ({ room_id: s.id, k: s.k, dx: s.dx, dz: s.dz })),
+    merged_from: spots.map((s) => ({ room_id: s.id, k: s.k, dx: s.dx, dz: s.dz, ...(s.source ? { pose_source: s.source } : {}) })),
   };
 }
