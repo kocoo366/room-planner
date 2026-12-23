@@ -70,6 +70,10 @@ def layers(h: np.ndarray, below: float):
     return None, ceil
 
 
+SCALE_TOL = 0.10  # own tripod-height scale vs the median
+TURN_TOL = 3.0    # deg off the nearest quarter turn (HorizonNet plans are axis-aligned)
+
+
 def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], tripod: float, room_ids: list[str]) -> dict:
     vids = [v for v in video if v in poses]
     up = _unit(sum(poses[v][0].T @ np.array([0.0, -1.0, 0.0]) for v in vids))
@@ -137,6 +141,20 @@ def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], t
                                 'dx': round(target[0] - x, 3), 'dz': round(target[1] - z, 3),
                                 'camera_in_ref_plan': [round(target[0], 3), round(target[1], 3)]})
         out['reference_spot'] = ref
+    # a spot registered in the wrong place (12/23 lounge main room: two photos from opposite corners came out
+    # 1.9 m apart; one had 25 % off scale, the other a 5.3 deg turn residual) must not seed the merge
+    for s, v in spot_out.items():
+        why = []
+        if abs(v['scale'] / scale - 1) > SCALE_TOL:
+            why.append(f"scale {100 * (v['scale'] / scale - 1):+.0f} %")
+        if 'turn_residual_deg' in v and abs(v['turn_residual_deg']) > TURN_TOL:
+            why.append(f"turn {v['turn_residual_deg']:+.1f} deg")
+        v['pose_ok'] = not why
+        if why:
+            v['rejected'] = ', '.join(why)
+    ok = [scales[s] for s in reg if spot_out[s]['pose_ok']]
+    if len(ok) >= 2:
+        out['scale_spread_ok_pct'] = round(100 * (max(ok) - min(ok)) / scale, 1)
     out['spots'] = spot_out
     return out
 
@@ -151,9 +169,19 @@ def publish(res: dict, tag: str) -> list[str]:
     if sb is None:
         raise RuntimeError('no Supabase settings (worker/.env or web/.env)')
     ref_id = res['spots'][ref_spot]['room_id']
+    if not res['spots'][ref_spot].get('pose_ok', True):
+        raise RuntimeError(f'reference spot {ref_spot} was rejected ({res["spots"][ref_spot].get("rejected")}): nothing published')
     done = []
     for s, v in res['spots'].items():
         if 'room_id' not in v:
+            continue
+        if not v.get('pose_ok', True):
+            # drop a pose written by an earlier run, the merge then uses the photo match / walls for this spot
+            row = sb.table('rooms').select('room').eq('id', v['room_id']).single().execute().data
+            if 'recon_pose' in row['room']:
+                room = {k: x for k, x in row['room'].items() if k != 'recon_pose'}
+                sb.table('rooms').update({'room': room}).eq('id', v['room_id']).execute()
+            print(f'  {s}: not published ({v["rejected"]})')
             continue
         pose = {'source': 'video_sfm', 'tag': tag, 'ref_room_id': ref_id,
                 'k': 0 if s == ref_spot else v['k'], 'dx': 0.0 if s == ref_spot else v['dx'],
