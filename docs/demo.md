@@ -1,4 +1,4 @@
-# Room Planner demo (12/23)
+# Room Planner demo (deadline 12/29, moved from 12/23)
 
 **URL:** https://kocoo366.github.io/room-planner/ . The header shows the commit (`v<sha>`), so you can confirm the deployed version.
 **Devices:**

@@ -1,5 +1,5 @@
 # CLAUDE.md — Room Planner MVP (AI Hub data project)
-Talk to user in Korean. Solo dev, ≤2h/day incl. weekends, Claude usage-capped. Deadline 2026-12-23 (incl. testing). All free (no paid plans/APIs).
+Talk to user in Korean. Solo dev, ≤2h/day incl. weekends, Claude usage-capped. Deadline 2026-12-29 (moved 12/23, may slip further; incl. testing). All free (no paid plans/APIs).
 
 ## 0. Session rules
 1. Start: read last entry of §10 → pick ONE task from §7.
@@ -128,6 +128,17 @@ All → docs/eval.md (tables + sample images).
 | 12/23 | T20 integration, rehearsal | Q1/Q2 -> docs/eval.md, bug fixes, docs/demo.md; stage 2 lighting if time | eval + demo |
 Cut order if late: stage 2 -> auto merge (keep manual) -> Q1 objects 35 -> 20.
 
+**12/23 replan (deadline 12/29, section 9; status: docs/remaining-work-2026-12-23.md section 8, docs/status.md):** branch recon, flag RECON_ENABLED, tests on the CEO office.
+| Date | Task |
+|---|---|
+| 12/24 | P1: one-command run on the home laptop GPU (CUDA COLMAP) + RECON_ENABLED |
+| 12/25 | P1: merge UI seeds spot poses from recon (spots[].pose_source) |
+| 12/26 | P1b-A: structure.py, SfM planes correct walls/ceiling (column spot 022 flagged) |
+| 12/27 | P1b-B depth fusion if A falls short, else U4-2 furniture preview |
+| 12/28 | 3DGS minimal view (Brush -> crop -> Spark) + pass criteria -> docs/eval.md |
+| 12/29 | flag off: old flow ok -> merge recon into main, rehearsal, docs |
+Cut order if late: P1b-B -> 3DGS free walk -> auto publish (manual). After deadline: R3, U4-3, F1-F3, S3, S4.
+
 Cutlines:
 - T02 fail → low-vram/res512 → move worker to Kaggle free GPU (same design) → else replan with user.
 - T03 fail → try 1 alternative (multi-photo + MoGe-2 planes) → else replan with user (Must, don't drop).
@@ -169,6 +180,7 @@ Cutlines:
 - 12/22 FEATURES AFTER 12/21 (user decision, deadline 12/23 kept): from UI feedback, build today: automatic doors/windows (worker openings.py, Grounding DINO tiny Apache-2.0, weights at run time; results are suggestions with auto=true, user ones untouched; contract: openings[] items may carry auto/score, room.openings_auto added), walk mode A (tap the floor), export GLB (room / furniture / room + layout). 3DGS = review only. If 12/23 runs short: demo uses the parts that work; docs (eval/demo) still Must.
 - 12/22 VIDEO SFM + 3DGS (user decision, docs/room-planner-3dgs-sfm-guide.md, P0-P4 now): one walk-through 360 video per space (ERP MP4 via Insta360 Studio, local only, never uploaded) -> COLMAP/GLOMAP SfM on cubemap faces (nadir dropped) -> tripod spots registered into the model -> one similarity transform (up from leveled video, scale from tripod height 1.4 m, yaw from spot pano_forward) -> spot poses seed the merge (existing auto/manual stay as fallback) + Brush 3DGS cropped to the room polygon, SOG via splat-transform, shown with Spark next to furniture GLBs. Structure/dims stay HorizonNet + depth check; nothing is measured from splats. Licenses: COLMAP/GLOMAP BSD-3, Brush Apache-2.0, Spark/splat-transform MIT, FFmpeg LGPL build; P0 check app OOOSplat 0.9.2 (Apache-2.0, bundles FFmpeg LGPL + COLMAP 4.2.1 CUDA + Brush; takes 2:1 ERP MP4 directly). Code on a separate branch behind RECON_ENABLED; the 12/23 demo path must not change.
 - 12/22 FURNITURE ON THE HOME LAPTOP (user request): furniture3d may run on the home laptop (RTX 2060 6 GB, 16 GB RAM) in WSL2 Ubuntu 24.04 with FURNITURE_PIPELINE=512 (1024_cascade peaks 7.3 GB VRAM on T4); worker/furniture_worker.py claims only furniture3d, rooms stay on the Windows local_worker; Colab stays the fallback (never both at once: each requeues the other's running jobs). WSL memory 12 GB + swap 16 GB (.wslconfig; user had 2 GB for Docker, backup .wslconfig.bak). Setup worker/setup_wsl.sh (CUDA toolkit matching torch cu130, TRELLIS extensions via trellis_install.sh ROOT=$HOME, HF login cached).
+- 12/23 (user decisions, docs/remaining-work-2026-12-23.md + guide): deadline moved to 12/29 (may slip further). STRUCTURE FIRST: wall/ceiling correction from SfM planes (A: RANSAC on sparse points) -> if not enough, MoGe-2 per-frame depth + TSDF fusion (B, Open3D MIT; MoGe-2 under the existing non-commercial exception); >0.5 m moves never automatic, before values kept, glass stays manual; 3DGS = view only, after P1b (order P1 -> P1b -> P2/P3). 3DGS/SfM tests centre on the CEO office; it has no tape truth -> P1/P1b/G5 pass criteria = consistency (spot turn residual <=2 deg, shared-wall offset <=10 cm, per-spot scale spread <=5 %; after correction cross-spot wall spread shrinks, SfM vs HorizonNet ceiling <=3 %, column spot 022 flagged automatically); absolute accuracy only via a meeting-room video (4.2 x 3.6) if one is shot. S3 (worker/station, station_status, room_rebuild) deferred past the deadline. The two 3DGS guides merged into docs/room-planner-3dgs-sfm-guide.md.
 
 ## 10. Progress log (append: date (Txx) / done / left / next / blocked)
 - 12/09 planning: scope, architecture, contracts, eval design fixed; data surveyed. Next: T01 (ask R1). Prep: R3 by 12/10, R8 first room by 12/12.
@@ -302,6 +314,7 @@ Cutlines:
 - 12/22 home laptop furniture worker (WSL2) setup in progress: .wslconfig 12 GB + swap 16 GB, Ubuntu 24.04, setup_wsl.sh steps 1-6 passed (torch cu130 + matching CUDA toolkit, 5 TRELLIS extensions built). Gotchas: step 4 is silent (pip -q) and once ended without a message -> ran by hand; nvdiffrec link failed on -lcuda (WSL libcuda in /usr/lib/wsl/lib) -> LIBRARY_PATH fix (f82a742). Model download running; first furniture test pending. Docs updated (status, guide progress box, worker README WSL section, demo checklist).
 - 12/23 home laptop furniture worker RUNNING (WSL, 512): ~100 s per item (Colab 1024 ~207 s). Fixes on the way: einops/scipy missing (setup_wsl), newer transformers renamed DINOv3 rope_embeddings -> rotary_emb (trellis_compat), /content debug dir. First real items (meeting table ~300x110x70 cm, chair) came out squashed: (1) web bug: the 360 pick guessed depth with the category at pick time (default desk) -> re-guessed on category change; (2) the box measure assumes the item faces the camera, the table stood at an angle (1.63x0.96x1.09); (3) clean_mask cut thin legs off the TRELLIS input (legless models) -> now keeps all parts connected to the body. New (user go): worker/pipelines/furniture_fit.py = generated model placed in the crop (camera at tripod height, standing on the floor), yaw / floor position / per-axis scale searched for best silhouette IoU vs the BiRefNet mask, applied when IoU >= 0.6 (offline on the legless 12/22 models: IoU 0.88 / 0.78, ~12 s CPU). Next: user re-uploads table + chair (sizes untouched) to check vs tape.
 - 12/23 fit re-test (new legged models, laptop 512): table 2.88 x 1.23 x 0.81 (w x d x h) vs tape ~3.0 x 1.1 x 0.7 -> w -4 %, d +12 %, h +16 % (before fit 1.63 x 0.96 x 1.09), IoU 0.86, yaw 139; chair 0.57 x 0.63 x 0.91, IoU 0.87 (tape pending). Fit ~20 s on the laptop. matplotlib missing only skips the debug views.png.
+- 12/23 docs: checked docs/remaining-work-2026-12-23.md against the repo (verdict table in its section 8: done G0/U4-1/S1, partial G1/G2/R2/F1, deferred S3, dropped S2). The two 3DGS guides merged into docs/room-planner-3dgs-sfm-guide.md (kept the 12/22 progress block). Deadline 12/29 in CLAUDE.md, status.md, demo.md, upgrade plan note; laptop GPU notes (Chrome Remote Desktop not RDP, AMD Vulkan layer off, driver >= 580, vulkaninfo check) in the guide section 3 and worker/README. Pass criteria for the CEO office = consistency (no tape truth). Next: 12/24 P1 on the laptop GPU + RECON_ENABLED.
 
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login

@@ -4,16 +4,18 @@
 > - **목표 두 가지를 모두 구현합니다.** ① 360 영상 SfM으로 촬영 지점 위치를 자동으로 맞추기 ② 같은 재구성으로 3DGS 실사 보기.
 > - 사용자와는 한국어로 대화합니다. CLAUDE.md §0 세션 규칙을 따릅니다.
 > - **사용자 결정 (12/22): P0~P4 전부 지금 진행합니다.** P0(OOOSplat 가능성 확인)부터 순서대로 하되, 단계마다 9절의 통과 기준을 확인하고 결과를 §10에 남깁니다.
-> - 12/23 데모 경로(`import_360.py` → 노트북 워커 → 합치기 화면 → 가구 놓기)를 깨지 않도록, 모든 작업은 **별도 브랜치 + 기능 플래그(`RECON_ENABLED`) 뒤에서** 하고, main에 합치기 전에 기존 흐름 전체를 다시 확인합니다.
+> - **사용자 결정 (12/23): 구조 우선.** 방 구조(벽 위치·천장 높이) 개선은 3DGS가 아니라 **SfM 결과에서 평면을 찾는 방식(A)**으로 하고, 부족하면 **깊이 추정 + TSDF 융합 메시(B)**를 붙입니다(§5-2 ⑥-1). 3DGS는 "실사 보기" 전용이며, 서비스에 실제로 쓸모가 있는지는 나중에 판단합니다. 그래서 진행 순서는 **P1(SfM·지점 배치) → P1b(구조 교정) → P2·P3(3DGS)** 입니다.
+> - 마감은 12/29(화)로 연기됨(더 밀릴 수 있음). 데모 경로(`import_360.py` → 노트북 워커 → 합치기 화면 → 가구 놓기)를 깨지 않도록, 모든 작업은 **별도 브랜치 + 기능 플래그(`RECON_ENABLED`) 뒤에서** 하고, main에 합치기 전에 기존 흐름 전체를 다시 확인합니다.
 > - §3(고정 구조) 변경, 새 jobs 종류, 새 외부 도구는 **코딩 전에 §9에 기록하고 사용자 OK**를 받습니다. 3DGS는 CLAUDE.md §4 Won't에서 빼고 이 문서를 근거로 §9에 기록합니다.
 > - 확인이 필요하다고 적은 항목(버전·옵션·한도)은 추측으로 진행하지 말고, 실제로 확인한 뒤 §9나 §10에 남깁니다.
 
-## 진행 현황 (12/22 저녁, 자세한 기록은 CLAUDE.md §10)
+## 진행 현황 (12/23, 자세한 기록은 CLAUDE.md §10)
 
 | 단계 | 상태 | 결과 |
 |---|---|---|
 | P0 | ✅ 통과(화질 확인은 보류) | 집 노트북 OOOSplat 0.9.2, 대표이사실 영상 23.9초(6016×3008): COLMAP(CUDA, 드라이버 621.47) 144/144 등록, Brush 12k 단계 6분 17초(Vulkan, fast, 면 512 px), 스플랫 1,096,196개, 전체 11분 40초. OOOSplat 결과 폴더에는 `final.ply`만 있고 COLMAP 결과(`sparse/`)는 남지 않음 |
 | P1 | 🔶 SfM + 정렬 완료, 웹 연결 전 | `recon` 브랜치: `scripts/recon_360_video.py`, `worker/pipelines/recon/{cubemap,sfm,align}.py`. 사무실 PC CPU(COLMAP 4.2.1 nocuda, FFmpeg 9.1 LGPL, `C:\dev\_ext`)에서 프레임 72/72 + 삼각대 3/3 등록, 12분. 배율 0.476 m/단위(지점 간 4.5 %), 천장 2.77 m, 지점 방향 잔차 1.1° 이하, 020·021 윤곽 6~13 cm 일치. 022는 기둥 오인 확인 |
+| P1b 구조 교정 (12/23 추가) | 대기 | P1 다음, P2보다 먼저 (§5-2 ⑥-1) |
 | P2~P4 | 대기 | — |
 
 **이 문서와 달라진 점 (실제로 확인한 것)**
@@ -35,13 +37,15 @@
           → 삼각대 사진들을 같은 모델에 등록 → 지점마다 위치·방향
           → 바닥 평면 + 삼각대 높이(1.4 m)로 크기 확정 + 벽 방향 정렬 → 방 좌표계
           ├─ ① 지점 자동 배치: 지점별 평면도(HorizonNet+깊이 보정)를 SfM 위치에 놓고 합침
-          └─ ② 3DGS 학습(Brush) → 방 범위로 자르기·정리 → 압축(SOG) → 게시
+          ├─ ①-b 구조 교정: SfM 점에서 바닥·천장·벽 평면 찾기(A) → 부족하면 깊이 융합 메시(B)
+          │        → 합친 평면도의 벽 위치·천장 높이 보정 (ㄷ자형·불균일 천장 포함)
+          └─ ② 3DGS 학습(Brush) → 방 범위로 자르기·정리 → 압축(SOG) → 게시   ← 구조 작업 뒤, 선택
 [웹]    합치기 화면: SfM 위치를 초기값으로 사용(기존 자동·수동은 예비)
         가구 놓기: "실사 보기" = Spark로 스플랫 + 가구 GLB 함께 표시, 자유 이동
 ```
 
 - **핵심 설계:** SfM 재구성 하나를 두 목표가 같이 씁니다. 지점 위치와 스플랫이 같은 좌표계에서 나오므로, 방 좌표로 바꾸는 변환(크기·회전·이동)도 하나입니다.
-- **역할 분담은 바꾸지 않습니다.** 벽·치수·충돌은 지금 파이프라인(HorizonNet + 삼각대 높이 + MoGe-2 깊이 보정)이 맡고, SfM은 "지점 위치", 3DGS는 "보기"만 맡습니다. 3DGS에서 벽이나 치수를 뽑지 않습니다.
+- **역할 분담 (12/23 수정):** 벽·치수·충돌의 기준은 여전히 room.json(HorizonNet + 삼각대 높이 + MoGe-2 깊이 보정)입니다. SfM은 "지점 위치"에 더해 **평면 검출로 벽 위치·천장 높이를 교정**하는 근거가 됩니다. 3DGS는 "보기"만 맡고, **3DGS에서 벽이나 치수를 뽑지 않습니다**(스플랫은 보기 좋게 학습될 뿐 점이 표면에 정확히 붙지 않고 떠다니는 점이 생겨 구조 추출에 비효율적).
 
 ---
 
@@ -61,6 +65,7 @@
 |---|---|
 | 360 영상 촬영 규칙과 가져오기 | 3DGS에서 벽·평면도·치수 추출 |
 | SfM 재구성, 삼각대 사진 등록, 방 좌표 정렬 | 계단·복층 표현 (데이터 구조가 평면 1개) |
+| SfM 평면 검출·깊이 융합 메시로 구조 교정 | 정밀 메시 자체를 웹에 보여 주기(평면만 사용) |
 | 지점 자동 배치(합치기 초기값) | 3DGS 기반 가구 생성 |
 | 3DGS 학습·정리·압축·게시 | 3DGS 편집 기능(웹에서 자르기 등) |
 | 웹 실사 보기 + 가구 함께 표시 + 자유 이동 | T20 전용 최적화 (자동 대체만) |
@@ -75,8 +80,10 @@
 |---|---|---|---|
 | FFmpeg | 영상 → 프레임 | LGPL 빌드 사용(GPL·nonfree 제외) | `C:\dev\_ext\ffmpeg\` |
 | COLMAP | 특징점, SfM, 이미지 등록 | BSD-3 | `C:\dev\_ext\colmap\` (CUDA 빌드) |
-| GLOMAP | 대량 프레임용 전역 SfM (선택, COLMAP보다 빠름) | BSD-3 | `C:\dev\_ext\glomap\` (Windows 빌드 여부 **확인 필요**, 없으면 COLMAP만) |
+| GLOMAP | 대량 프레임용 전역 SfM (선택, COLMAP보다 빠름) | BSD-3 | **COLMAP 4.2.1에 `global_mapper`로 통합됨(12/22 확인)** → 따로 설치하지 않음 |
 | Brush | 3DGS 학습 (CLI 사용) | Apache-2.0 | `C:\dev\_ext\brush\` |
+| Open3D | 평면 검출(RANSAC), TSDF 융합·메시 (구조 교정 A·B) | MIT | `pip` (worker 가상환경) |
+| MoGe-2 | 프레임별 깊이 추정 (구조 교정 B) | 가중치 CC BY-NC-SA — **이번 과제 한정 예외**(기존 문서화된 예외와 동일) | 이미 사용 중 |
 | splat-transform (PlayCanvas) | PLY → SOG/압축 PLY 변환 | MIT | npm (`npx @playcanvas/splat-transform`) |
 | Spark (`@sparkjsdev/spark`) | 웹에서 스플랫 표시 (Three.js) | MIT | `web/package.json` (버전 고정) |
 | OOOSplat | **P0 수동 검증용** 데스크톱 앱 (FFmpeg + COLMAP + Brush 묶음) | Apache-2.0 | 앱 설치 (저장소와 무관) |
@@ -97,6 +104,14 @@ TRIPOD_HEIGHT_M=1.40
 ```
 - 외부 도구와 영상·중간 결과는 **모두 저장소 밖**에 둡니다(공개 저장소, 용량).
 - 설치 순서: P0에서 OOOSplat으로 가능성 확인 → P1에서 COLMAP·FFmpeg → P2에서 Brush·splat-transform.
+
+**노트북 GPU 주의사항 (12/22 해결, 방 워커에도 같이 적용)** — OOOSplat·Brush가 GPU를 못 잡던 원인과 해결:
+- **원격 접속은 RDP 대신 Chrome 원격 데스크톱.** RDP 세션에서는 Vulkan에 NVIDIA가 보이지 않습니다.
+- **AMD 전환 그래픽 레이어 끄기:** 노트북은 AMD 내장 그래픽 + RTX 2060 구조이고, 오래된 `VK_LAYER_AMD_switchable_graphics`(1.2.133, AMD 드라이버 20.10)가 GPU 목록을 깨뜨립니다(`vkEnumeratePhysicalDevices INCOMPLETE`). 관리자 PowerShell에서 한 번: `setx DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1 1 /M`
+- **NVIDIA 드라이버 580 이상**(COLMAP CUDA 조건). 현재 621.47.
+- **확인:** `vulkaninfo --summary`에 `NVIDIA GeForce RTX 2060 with Max-Q Design`이 보여야 합니다.
+- **노트북 터미널은 PowerShell:** 임시 환경 변수는 `$env:이름="값"`, 쉼표가 들어간 인자는 따옴표로 감쌉니다(예: `-V "opacity,gt,0.1"`).
+- **splat-transform 설치됨**(npm 전역). 가벼운 확인용 변환: `splat-transform final.ply -V "opacity,gt,0.05" web_clean.html`
 
 ---
 
@@ -134,6 +149,8 @@ TRIPOD_HEIGHT_M=1.40
 | `worker/pipelines/recon/register_spots.py` | 삼각대 지점 사진을 같은 SfM 모델에 등록 |
 | `worker/pipelines/recon/align.py` | 위쪽·크기·벽 방향 정렬 → 방 좌표 변환 하나 + 지점별 위치·방향 |
 | `worker/pipelines/recon/spot_poses.py` | 지점 위치를 합치기 형식(회전·이동)으로 변환, 검증 수치 계산 |
+| `worker/pipelines/recon/structure.py` | (A) SfM 점에서 바닥·천장·벽 평면 검출 → 합친 평면도와 비교·교정값 계산 |
+| `worker/pipelines/recon/depth_fusion.py` | (B, 필요 시) 프레임별 MoGe-2 깊이 + SfM 카메라 → TSDF 융합 메시 → 평면 검출 |
 | `worker/pipelines/recon/splat_train.py` | Brush CLI 실행(학습) |
 | `worker/pipelines/recon/splat_post.py` | 방 범위로 자르기, 불투명도·크기 이상치 제거, SOG 변환 |
 | `worker/pipelines/recon/publish.py` | room.json 갱신 + `outputs/<room_id>/scene.sog` 업로드 |
@@ -170,7 +187,21 @@ TRIPOD_HEIGHT_M=1.40
 - **검증 수치:** 배치 후 겹치는 벽들의 어긋남(평균·최대, m). 기준: 평균 10 cm 이하면 신뢰, 넘으면 "확인 필요".
 - 웹 합치기 화면이 이 값을 **초기 배치로 사용**하고, 기존 자동 맞춤(`autoAlign`, `spot_align`)과 수동 맞춤은 예비로 남깁니다.
 
-**⑦ 3DGS 학습 (`splat_train.py`)**
+**⑥-1 구조 교정 (`structure.py`, `depth_fusion.py`)** — 12/23 추가, 3DGS보다 먼저 진행
+- **(A) SfM 점 + 평면 맞추기 (기본, 가장 가벼움)**
+  1. ⑤의 변환을 적용해 희소 점을 방 좌표로 옮깁니다.
+  2. 수평 평면 RANSAC으로 바닥·천장을 찾고, 수직 평면 RANSAC으로 벽을 찾습니다. 벽 법선은 ⑤-3의 벽 방향(90° 단위)에 가까운 것만 남깁니다(Manhattan 가정, ㄷ자형은 벽 여러 개로 표현).
+  3. 합친 평면도의 각 벽 선분과 가장 가까운 SfM 벽 평면을 짝짓고, 거리 차이(m)를 계산합니다. 천장 높이도 같은 방식으로 비교합니다.
+  4. **교정 규칙:** 짝지은 평면의 점 수가 충분하고(기준값은 실험으로 정해 기록) 차이가 0.05~0.5 m이면 벽을 평면 쪽으로 옮깁니다. 0.5 m를 넘으면 자동으로 옮기지 않고 "확인 필요"로 표시합니다. 천장이 구간마다 다르면(불균일 천장) 구간별 높이를 기록합니다.
+- **(B) 깊이 추정 + TSDF 융합 (A로 부족할 때)**
+  - 흰 벽처럼 SfM 점이 적은 구간에서 A의 평면이 안 잡히면 사용합니다.
+  - 등록된 프레임(큐브맵 면)마다 MoGe-2 깊이를 추정하고, SfM 희소 점과 비교해 프레임별 크기를 맞춘 뒤, SfM 카메라 위치로 TSDF에 융합합니다(Open3D). 복셀 크기 2~3 cm, 6 GB VRAM·16 GB RAM 기준으로 프레임 수를 조절합니다.
+  - 융합 메시에서 A와 같은 방식으로 평면을 검출해 교정에 씁니다. 메시 자체는 웹에 보여 주지 않습니다.
+- **(C) COLMAP 다중 뷰 스테레오(dense)** 는 무겁고 흰 벽·유리에 구멍이 생겨 기본 경로에서 제외합니다. A·B가 모두 실패하는 공간에서만 시험합니다.
+- **공통 한계:** 유리창·거울은 어떤 방법이든 약합니다(반사가 "벽 뒤 공간"으로 잡힘). 유리 구간은 자동 교정하지 않고 수동 보정을 유지합니다.
+- 결과는 room.json `structure` 필드(7절)에 기록하고, 교정 전 값도 남겨 되돌릴 수 있게 합니다.
+
+**⑦ 3DGS 학습 (`splat_train.py`)** — 구조 작업(⑥-1) 이후 진행
 - 입력: ③의 큐브맵 면 + 카메라(COLMAP 형식). Brush는 COLMAP 데이터를 바로 읽습니다.
 - 6 GB VRAM 기준 시작값: 면 1024 px, 가우시안 수 상한(예: 150만 안팎), 반복 횟수는 품질과 시간을 보고 조정. 메모리 부족이면 해상도·상한부터 낮춤. **Brush CLI 옵션 이름은 사용하는 버전에서 확인.**
 - 학습 시간·VRAM·가우시안 수를 기록(§10).
@@ -222,6 +253,13 @@ TRIPOD_HEIGHT_M=1.40
     {"id": "s1", "pose_source": "sfm|photo_align|walls|manual",
      "sfm_registered": true, "yaw_residual_deg": 1.8}
   ],
+  "structure": {
+    "method": "sfm_planes|depth_tsdf",
+    "walls_adjusted": [{"wall_id": "w3", "shift_m": 0.12, "plane_points": 840}],
+    "walls_flagged": [{"wall_id": "w7", "diff_m": 0.62, "reason": "too_far|glass|few_points"}],
+    "ceiling_heights_m": [{"region": "main", "height": 2.71}],
+    "before": {"polygon": "<교정 전 바닥 다각형>", "ceiling_height": 2.65}
+  },
   "splat": {
     "path": "outputs/<room_id>/scene.sog", "format": "sog",
     "count": 1180000, "bytes": 17400000,
@@ -258,7 +296,8 @@ TRIPOD_HEIGHT_M=1.40
 | 단계 | 내용 | 통과 기준 | 중단 기준 |
 |---|---|---|---|
 | **P0 가능성 확인 (코딩 없음)** | 회의실·라운지 360 영상 촬영 → Studio에서 등장방형 MP4 → OOOSplat으로 처리 | 등록률 80% 이상, 라운지 날개까지 카메라 경로가 하나로 이어짐, 스플랫이 눈으로 볼 만함, 2060에서 처리 시간 기록 | 날개 구간이 계속 끊기면 → 촬영 규칙 조정 1회 → 그래도 안 되면 사용자와 재검토 |
-| **P1 SfM + 지점 배치** | `frames`·`cubemap`·`sfm`·`register_spots`·`align`·`spot_poses` + 웹 초기 배치 | ① 회의실 3지점: 현재 자동 합치기 결과와 위치 10 cm, 방향 2° 이내 ② 라운지 6지점: 저장된 수동 합치기(room f2803d67, 정답지)와 위치 0.3 m 이내 ③ 벽 어긋남 평균 10 cm 이하 | ②가 안 되면 원인 기록 후 P2로 넘어가되 3단계 자동화는 "부분 성공"으로 문서화 |
+| **P1 SfM + 지점 배치** | `frames`·`cubemap`·`sfm`·`register_spots`·`align`·`spot_poses` + 웹 초기 배치 | **대표이사실 (12/23 사용자 결정: 실측값이 없으므로 일관성 기준)**: ① 지점 방향 잔차 2° 이하 ② 지점끼리 겹치는 벽의 어긋남 10 cm 이하 ③ 지점별 배율 편차 5 % 이하. 참고(영상이 생기면): 회의실 3지점은 자동 합치기 결과와 10 cm / 2°, 라운지 6지점은 수동 합치기(room f2803d67)와 0.3 m | ②가 안 되면 원인 기록 후 P2로 넘어가되 3단계 자동화는 "부분 성공"으로 문서화 |
+| **P1b 구조 교정 (12/23 추가, P2보다 먼저)** | `structure`(A) → 필요 시 `depth_fusion`(B) | **대표이사실 (일관성 기준)**: ① 교정 후 같은 벽을 여러 지점이 본 위치 차이가 교정 전보다 줄어듦 ② 천장 높이: SfM과 HorizonNet 차이 3 % 이하 ③ 기둥 오인 지점(022)이 자동으로 "확인 필요"로 표시됨 ④ 0.5 m 넘는 자동 이동 없음, 교정 전 값 보관 ⑤ 자동 교정된 벽마다 근거(평면 점 수·이동량)가 room.json에 남음. 한계: 일관성은 정확도를 보장하지 않음 → 절대 정확도는 회의실(실측 4.2 × 3.6 m, 3 % 이내) 영상이 생기면 확인. 라운지는 날개 폭(2.0 m) 오차 감소를 참고로 봄 | A·B 모두 개선이 없으면 교정 없이 지점 배치만 사용, 원인(흰 벽·유리 등) 기록 |
 | **P2 3DGS 학습·정리** | `splat_train`·`splat_post`·`publish` | 회의실·라운지 SOG 각 20 MB 이하, 방 범위 밖 가우시안 제거 확인, 학습 시간·VRAM 기록 | 6 GB에서 학습 불가 → 해상도·상한을 낮춰 1회 재시도 → 그래도 안 되면 사용자와 재검토 |
 | **P3 웹 실사 보기** | `splat-view`·`walk`·성능 대체 | 노트북 브라우저에서 스플랫 + 가구 함께 표시, 자유 이동 30 FPS 안팎, 가구 위치가 스플랫 속 실제 바닥·벽과 맞음(눈으로 10 cm 수준) | — |
 | **P4 자동화·평가** | `import_360.py`가 영상 감지 시 자동 실행, (선택) Media SDK로 `.insv` 변환, eval.md에 결과 추가 | "찍고 → 꽂고 → 기다리면 지점 배치 + 실사 보기까지 자동" | — |
@@ -275,6 +314,8 @@ TRIPOD_HEIGHT_M=1.40
 | 위험 | 대응 |
 |---|---|
 | 흰 벽 복도에서 SfM 끊김 | 촬영 규칙(천천히, 설비 포함, 경로 닫기), 큐브맵 면 해상도, 루프 매칭. 끝까지 안 되면 그 구간만 기존 방법 |
+| 흰 벽에서 평면이 안 잡힘(구조 교정) | A 대신 B(깊이 융합) 사용. 그래도 안 되면 그 벽은 교정하지 않음 |
+| 자동 교정이 오히려 나빠짐 | 교정 전 값을 room.json에 보관, 0.5 m 초과 이동은 자동 적용 안 함, 웹에서 되돌리기 가능하게 |
 | 유리창·유리벽 반사 | 방 범위로 자르기(⑧). 유리벽 너머가 실제 공간이면 그쪽은 남을 수 있음 → 시각 문제로만 기록 |
 | 6 GB VRAM 부족 | 면 해상도·가우시안 상한 낮추기, 프레임 수 줄이기 |
 | Windows용 도구 문제(GLOMAP 빌드, COLMAP 리그 기능) | 없으면 COLMAP 증분 맵핑 + 면 독립 등록으로 대체 |
@@ -289,8 +330,8 @@ TRIPOD_HEIGHT_M=1.40
 ## 11. CLAUDE.md 반영 (Claude Code가 착수 시 기록)
 
 - **§4:** Won't의 "Gaussian splatting/photoreal 3D" 제거 → 이 가이드를 근거로 "Should(고도화): 360 영상 SfM 지점 배치 + 3DGS 실사 보기" 추가. 계단·복층은 계속 범위 밖.
-- **§9 (예시 문구):** "12/2x VIDEO SFM + 3DGS (user decision, docs/room-planner-3dgs-sfm-guide.md): one walk-through 360 video per space (ERP MP4 via Insta360 Studio, local only, never uploaded) -> COLMAP/GLOMAP SfM on cubemap faces (nadir dropped) -> tripod spots registered into the model -> one similarity transform (up from leveled video, scale from tripod height 1.4 m, yaw from spot pano_forward) -> spot poses seed the merge (existing auto/manual stay as fallback) + Brush 3DGS cropped to the room polygon, SOG via splat-transform, shown with Spark next to furniture GLBs. Structure/dims stay HorizonNet + depth check; nothing is measured from splats. Licenses: COLMAP/GLOMAP BSD-3, Brush Apache-2.0, Spark/splat-transform MIT, FFmpeg LGPL build. Feature flag RECON_ENABLED."
-- **§3:** 외부 도구 목록, room.json `recon`·`splat`·`spots[].pose_source` 필드 추가, (P4) jobs 종류.
+- **§9 (예시 문구):** "12/2x VIDEO SFM + 3DGS (user decision, docs/room-planner-3dgs-sfm-guide.md): one walk-through 360 video per space (ERP MP4 via Insta360 Studio, local only, never uploaded) -> COLMAP/GLOMAP SfM on cubemap faces (nadir dropped) -> tripod spots registered into the model -> one similarity transform (up from leveled video, scale from tripod height 1.4 m, yaw from spot pano_forward) -> spot poses seed the merge (existing auto/manual stay as fallback) -> structure correction: RANSAC planes on SfM points (fallback: MoGe-2 depth + TSDF fusion via Open3D) adjust walls/ceiling of the merged layout, before values kept -> later, optional: Brush 3DGS cropped to the room polygon, SOG via splat-transform, shown with Spark next to furniture GLBs. room.json stays the source of truth; nothing is measured from splats. Licenses: COLMAP/GLOMAP BSD-3, Brush Apache-2.0, Spark/splat-transform MIT, FFmpeg LGPL build. Feature flag RECON_ENABLED."
+- **§3:** 외부 도구 목록(Open3D 추가), room.json `recon`·`structure`·`splat`·`spots[].pose_source` 필드 추가, (P4) jobs 종류.
 - **§11:** 3DGS 관련 보류 항목 정리(이 가이드로 이동한 것 표시). 형상 정확도용 변형(2DGS 등)은 라이선스 확인 전까지 보류.
 
 ---
