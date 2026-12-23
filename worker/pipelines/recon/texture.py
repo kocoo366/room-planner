@@ -19,9 +19,11 @@ RAY_PX = 192       # raycast depth resolution per face
 OCC_TOL = 0.25     # m: texel may sit this far behind the first mesh hit (layout vs mesh wall offsets)
 MIN_COS = 0.25
 BLEND = 0.7
+TRIPOD_BOOST = 1.5
+GAIN_ITERS = 2  # tripod photos are sharper than video frames
 
 
-def _frames(work, txt, M):
+def _frames(work, txt, M, spots_ok=()):
     s = float(np.cbrt(abs(np.linalg.det(M[:, :3]))))
     R = M[:, :3] / s
     t = M[:, 3]
@@ -30,7 +32,10 @@ def _frames(work, txt, M):
         lines = [l for l in fh if not l.startswith('#')]
     for i in range(0, len(lines) - 1, 2):
         p = lines[i].split()
-        if len(p) < 10 or not p[9].split('/')[1].startswith('v'):
+        stem = p[9].split('/')[1][:-4]
+        # video frames, plus the tripod 360 photos whose pose passed the checks (same day: lower viewpoint,
+        # sharper; 12/23)
+        if len(p) < 10 or not (stem.startswith('v') or stem in spots_ok):
             continue
         Rc = quat_to_rotmat([float(v) for v in p[1:5]])
         tc = np.array([float(v) for v in p[5:8]])
@@ -101,12 +106,13 @@ def _paint(P, N, frames, depths, images, size, tol=OCC_TOL):
         rj = np.clip(((u + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
         hit = depths[k][ri, rj]
         ok &= ~(dist > hit + tol)
-        score = np.where(ok, cos / np.maximum(dist, 0.3) ** 2, 0).astype(np.float32)
+        boost = TRIPOD_BOOST if name.split('/')[1].startswith('s') else 1.0
+        score = np.where(ok, boost * cos / np.maximum(dist, 0.3) ** 2, 0).astype(np.float32)
         best = np.maximum(best, score)
         idx = np.nonzero(score > 0)[0]
         per.append((idx, score[idx], (u[idx] + 1) * f, (v[idx] + 1) * f))
-    acc = np.zeros((len(Q), 3), np.float32)
-    wsum = np.zeros(len(Q), np.float32)
+    # sample every contributing photo once
+    samples = []
     for k, item in enumerate(per):
         if item is None or len(item[0]) == 0:
             continue
@@ -115,11 +121,23 @@ def _paint(P, N, frames, depths, images, size, tol=OCC_TOL):
         if not keep.any():
             continue
         idx, sc, px, py = idx[keep], sc[keep], px[keep], py[keep]
-        img = images(frames[k][0])
-        col = _bilinear(img, px - 0.5, py - 0.5)
-        wgt = sc ** 2
-        acc[idx] += col * wgt[:, None]
-        wsum[idx] += wgt
+        samples.append([idx, sc ** 2, _bilinear(images(frames[k][0]), px - 0.5, py - 0.5), 1.0])
+    # exposure compensation: each photo's gain = median ratio of the current blend to its own colours on the
+    # texels it covers (the 360 video and the tripod photos differ in exposure: visible arcs, 12/23)
+    for _ in range(GAIN_ITERS + 1):
+        acc = np.zeros((len(Q), 3), np.float32)
+        wsum = np.zeros(len(Q), np.float32)
+        for idx, wgt, col, g in samples:
+            acc[idx] += col * g * wgt[:, None]
+            wsum[idx] += wgt
+        blend = acc / np.maximum(wsum, 1e-9)[:, None]
+        for smp in samples:
+            idx, wgt, col, g = smp
+            lc = col.mean(1)
+            lb = blend[idx].mean(1)
+            okg = lc > 10
+            if okg.sum() > 50:
+                smp[3] = float(np.clip(np.median(lb[okg] / lc[okg]), 0.6, 1.6))
     have = wsum > 0
     out = np.zeros((len(Q), 3), np.uint8)
     out[have] = np.clip(acc[have] / wsum[have, None], 0, 255).astype(np.uint8)
@@ -134,15 +152,19 @@ def _fill(img, mask):
     if not mask.any():
         img[:] = 180
         return img
-    med = np.median(img[mask], 0).astype(np.uint8)
-    far = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 3) > 12
+    # fill colour: the typical colour of the brighter half of what was seen (the plain wall / floor itself;
+    # the median pulled in shadows and furniture edges and looked like dirt)
+    seen = img[mask].astype(np.float32)
+    lum = seen.mean(1)
+    med = np.median(seen[lum >= np.percentile(lum, 50)], 0).astype(np.uint8)
+    far = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 3) > 6
     small = cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
     sm = cv2.resize(mask.astype(np.uint8), (small.shape[1], small.shape[0]), interpolation=cv2.INTER_NEAREST)
     filled = cv2.inpaint(small, (1 - sm).astype(np.uint8), 5, cv2.INPAINT_TELEA)
     big = cv2.resize(filled, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
     img[~mask] = big[~mask]
     if far.any():
-        soft = cv2.GaussianBlur(far.astype(np.float32), (0, 0), 6)[..., None]
+        soft = cv2.GaussianBlur(far.astype(np.float32), (0, 0), 10)[..., None]
         img[:] = (img * (1 - soft) + med * soft).astype(np.uint8)
     return img
 
@@ -179,14 +201,15 @@ def _ear_clip(poly):
     return np.array(tris)
 
 
-def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, log=print, wall_offsets=None):
+def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, log=print, wall_offsets=None, spots_ok=()):
     """-> list of (name, trimesh.Trimesh with texture) for floor, ceiling and every wall."""
     import open3d as o3d
     import trimesh
     from PIL import Image
 
     M = np.asarray(plan_from_sfm, float)
-    frames = _frames(work, txt, M)
+    frames = _frames(work, txt, M, set(spots_ok))
+    log(f'texture: {len(frames)} photos ({sum(1 for f in frames if f[0].split("/")[1].startswith("s"))} from tripod spots)')
     if not frames:
         raise RuntimeError('no video frames in the model')
     first = cv2.imread(os.path.join(work, 'images', frames[0][0]))

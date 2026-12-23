@@ -101,7 +101,8 @@ def main():
             rooms = align.fetch_rooms([a.layout_room, ref_id])
             lay = split_mod.layout_in_mesh_frame(rooms[a.layout_room], ref_id, rooms[ref_id])
         sr = split_mod.split(mp, os.path.join(work, 'room_split.glb'), res.get('path_in_ref_plan', []), layout_poly=lay,
-                             photos=(work, rec['model_txt'], res['plan_from_sfm']) if lay is not None else None)
+                             photos=(work, rec['model_txt'], res['plan_from_sfm'],
+                                     [k for k, v in res['spots'].items() if v.get('pose_ok')]) if lay is not None else None)
         sr.pop('occ', None)
         sr['origin'] = [round(float(v), 3) for v in sr['origin']]
         sr['box'] = [round(float(v), 2) for v in sr['box']]

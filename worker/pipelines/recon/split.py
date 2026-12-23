@@ -324,7 +324,8 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None, ph
             if k_ < len(wall_check):
                 offs[i_] = wall_check[k_]['mesh_offset_m']
             k_ += 1
-        textured = texture.build(photos[0], photos[1], photos[2], mesh_path, layout_poly, floor, ceil, log, offs)
+        textured = texture.build(photos[0], photos[1], photos[2], mesh_path, layout_poly, floor, ceil, log, offs,
+                                 photos[3] if len(photos) > 3 else ())
     if textured:
         for name, tm in textured:
             scene.add_geometry(tm, node_name=name, geom_name=name)
