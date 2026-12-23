@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from . import depth as depth_mod
+from . import cubemap
 from .cubemap import quat_to_rotmat
 
 FOV = 90.0  # cube faces
@@ -46,7 +47,9 @@ def read_model(txt: str):
 
 
 def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, log=print, step: int = 1,
-          voxel: float = 0.04, max_depth: float = 10.0, infer_px: int | None = None, max_faces: int = 400_000) -> dict:
+          voxel: float = 0.04, max_depth: float = 10.0, infer_px: int | None = None, max_faces: int = 400_000,
+          spots=()) -> dict:
+    """spots: tripod photo names (s020 ...) to fuse too, only those whose pose passed align's checks."""
     import open3d as o3d
     import trimesh
 
@@ -58,7 +61,7 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
     t = M[:, 3]
     imgs, pts = read_model(txt)
     frames = sorted({n.split('/')[1][:-4] for n in imgs if n.split('/')[1].startswith('v')})[::step]
-    keep = set(frames)
+    keep = set(frames) | set(spots)
     size = None
     import open3d.core as o3c
     # tensor VoxelBlockGrid: the legacy ScalableTSDFVolume of Open3D 0.20 (Windows wheel) integrates nothing
@@ -70,7 +73,8 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
                                         block_count=BLOCKS, device=dev)
     ratios, used, t0 = [], 0, time.time()
     names = [n for n in sorted(imgs) if n.split('/')[1][:-4] in keep]
-    log(f'mesh: {len(frames)} frames, {len(names)} faces, depth on {depth_mod.device()}')
+    log(f'mesh: {len(frames)} frames + {len(spots)} tripod photos, {len(names)} faces, depth on {depth_mod.device()}')
+    masks = {}
     for n_i, name in enumerate(names):
         Rc, tc, xy, ids = imgs[name]
         bgr = cv2.imread(os.path.join(work, 'images', name))
@@ -99,6 +103,13 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
             ratios.append(r)
         d = d * r
         d[(~ok) | (d < 0.5) | (d > max_depth)] = 0  # < 0.5 m: the person holding the camera
+        # the photographer below the video camera / the tripod legs: drop the low part of each face
+        fi = int(name.split('/')[0][1:])
+        tripod = name.split('/')[1].startswith('s')
+        mk = (fi, size, tripod)
+        if mk not in masks:
+            masks[mk] = cubemap.low_lat_mask(fi, size, cubemap.TRIPOD_MIN_LAT if tripod else cubemap.VIDEO_MIN_LAT)
+        d[masks[mk]] = 0
         f = size / 2.0
         K = o3c.Tensor([[f, 0, f], [0, f, f], [0, 0, 1]], o3c.float64)
         Rp = Rc @ R.T

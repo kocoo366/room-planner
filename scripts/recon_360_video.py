@@ -86,7 +86,8 @@ def main():
         if 'plan_from_sfm' not in res:
             sys.exit('mesh needs the reference room (--rooms) for the plan frame')
         mr = mesh_mod.build(work, rec['model_txt'], res['plan_from_sfm'], res['ceiling_m'], os.path.join(work, 'mesh.glb'),
-                            step=a.mesh_step, infer_px=a.mesh_infer_px or None)
+                            step=a.mesh_step, infer_px=a.mesh_infer_px or None,
+                            spots=[k for k, v in res.get('spots', {}).items() if v.get('pose_ok')])
         res['mesh'] = mr
         print('mesh', json.dumps(mr, ensure_ascii=False))
         with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
@@ -102,7 +103,7 @@ def main():
             lay = split_mod.layout_in_mesh_frame(rooms[a.layout_room], ref_id, rooms[ref_id])
         sr = split_mod.split(mp, os.path.join(work, 'room_split.glb'), res.get('path_in_ref_plan', []), layout_poly=lay,
                              photos=(work, rec['model_txt'], res['plan_from_sfm'],
-                                     [k for k, v in res['spots'].items() if v.get('pose_ok')]) if lay is not None else None)
+                                     [k for k, v in res['spots'].items() if v.get('pose_ok')], paths) if lay is not None else None)
         sr.pop('occ', None)
         sr['origin'] = [round(float(v), 3) for v in sr['origin']]
         sr['box'] = [round(float(v), 2) for v in sr['box']]

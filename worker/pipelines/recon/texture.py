@@ -11,6 +11,7 @@ import os
 import cv2
 import numpy as np
 
+from . import cubemap
 from .cubemap import quat_to_rotmat
 
 RES = 100          # texels per metre (1 cm)
@@ -20,7 +21,10 @@ OCC_TOL = 0.25     # m: texel may sit this far behind the first mesh hit (layout
 MIN_COS = 0.25
 BLEND = 0.7
 TRIPOD_BOOST = 1.5
-GAIN_ITERS = 2  # tripod photos are sharper than video frames
+GAIN_ITERS = 2
+DOWN_PX = 1536
+FLOOR_MARGIN = 0.10  # m around furniture footprints where the floor photo is not trusted  # tripod down faces from the full-resolution photo
+DISPLACE = 0.8  # m: walls are textured at the real surface up to this far behind the layout (blinds, recesses)  # tripod photos are sharper than video frames
 
 
 def _frames(work, txt, M, spots_ok=()):
@@ -42,6 +46,10 @@ def _frames(work, txt, M, spots_ok=()):
         Rp = Rc @ R.T
         tp = -Rp @ t + s * tc
         out.append((p[9], Rp, tp))
+        if stem.startswith('s') and p[9].startswith('f0/'):
+            # a straight-down face from the tripod photo: floor seen from above (rig = face 0 axes)
+            Rd = cubemap.down_rotation()
+            out.append((f'f5/{stem}.jpg', Rd @ Rp, Rd @ tp))
     return out
 
 
@@ -67,6 +75,20 @@ def _ray_depths(mesh, frames, size):
     return D
 
 
+def _displace(P, N, scene):
+    """Move wall texels back onto the real surface behind the layout wall (blinds behind the window frame):
+    projecting photos from the wrong depth cut the blinds and glued the table onto the window (12/23)."""
+    h, w = P.shape[:2]
+    Q = P.reshape(-1, 3)
+    org = Q + N * 0.05
+    rays = np.concatenate([org, np.tile(-N, (len(Q), 1))], 1).astype(np.float32)
+    import open3d.core as o3c
+    t = scene.cast_rays(o3c.Tensor(rays))['t_hit'].numpy()
+    d = np.where(np.isfinite(t) & (t < DISPLACE + 0.05), t - 0.05, 0.0)
+    d = cv2.medianBlur(d.reshape(h, w).astype(np.float32), 5).reshape(-1)  # no speckle from mesh noise
+    return (Q - N * d[:, None]).reshape(h, w, 3)
+
+
 def _bilinear(img, x, y):
     H, W = img.shape[:2]
     x = np.clip(x, 0, W - 1.001)
@@ -80,7 +102,7 @@ def _bilinear(img, x, y):
             + I[y0 + 1, x0] * (1 - fx) * fy + I[y0 + 1, x0 + 1] * fx * fy)
 
 
-def _paint(P, N, frames, depths, images, size, tol=OCC_TOL):
+def _paint(P, N, frames, depths, images, size, tol=OCC_TOL, bad=None):
     """P: h x w x 3 texel centres, N: surface normal (toward the room). Returns h x w x 3 uint8, mask."""
     h, w = P.shape[:2]
     Q = P.reshape(-1, 3)
@@ -102,6 +124,12 @@ def _paint(P, N, frames, depths, images, size, tol=OCC_TOL):
         dist = np.linalg.norm(ray, axis=1)
         cos = -(ray @ N) / np.maximum(dist, 1e-6)
         ok &= cos > MIN_COS
+        # below the camera: the photographer (video) or the tripod legs (tripod photo)
+        lat = np.degrees(np.arcsin(np.clip(-ray[:, 1] / np.maximum(dist, 1e-6), -1, 1)))
+        is_tripod = name.split('/')[1].startswith('s')
+        ok &= lat > (cubemap.TRIPOD_MIN_LAT if is_tripod else cubemap.VIDEO_MIN_LAT)
+        if bad is not None:
+            ok &= ~bad
         ri = np.clip(((v + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
         rj = np.clip(((u + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
         hit = depths[k][ri, rj]
@@ -121,7 +149,9 @@ def _paint(P, N, frames, depths, images, size, tol=OCC_TOL):
         if not keep.any():
             continue
         idx, sc, px, py = idx[keep], sc[keep], px[keep], py[keep]
-        samples.append([idx, sc ** 2, _bilinear(images(frames[k][0]), px - 0.5, py - 0.5), 1.0])
+        img_k = images(frames[k][0])
+        sc_px = img_k.shape[1] / size  # down faces are rendered larger than the SfM faces
+        samples.append([idx, sc ** 2, _bilinear(img_k, px * sc_px - 0.5, py * sc_px - 0.5), 1.0])
     # exposure compensation: each photo's gain = median ratio of the current blend to its own colours on the
     # texels it covers (the 360 video and the tripod photos differ in exposure: visible arcs, 12/23)
     for _ in range(GAIN_ITERS + 1):
@@ -201,7 +231,8 @@ def _ear_clip(poly):
     return np.array(tris)
 
 
-def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, log=print, wall_offsets=None, spots_ok=()):
+def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, log=print, wall_offsets=None, spots_ok=(),
+          pano_paths=None, contents=None):
     """-> list of (name, trimesh.Trimesh with texture) for floor, ceiling and every wall."""
     import open3d as o3d
     import trimesh
@@ -209,6 +240,8 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
 
     M = np.asarray(plan_from_sfm, float)
     frames = _frames(work, txt, M, set(spots_ok))
+    if not pano_paths:
+        frames = [f for f in frames if not f[0].startswith('f5/')]
     log(f'texture: {len(frames)} photos ({sum(1 for f in frames if f[0].split("/")[1].startswith("s"))} from tripod spots)')
     if not frames:
         raise RuntimeError('no video frames in the model')
@@ -216,13 +249,22 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
     size = first.shape[1]
     mesh = o3d.io.read_triangle_mesh(full_mesh_path)
     depths = _ray_depths(mesh, frames, size)
+    import open3d.core as o3c
+    scene_rc = o3d.t.geometry.RaycastingScene()
+    scene_rc.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
     cache = {}
 
     def images(name):
         if name not in cache:
             if len(cache) > 400:
                 cache.clear()
-            cache[name] = cv2.cvtColor(cv2.imread(os.path.join(work, 'images', name)), cv2.COLOR_BGR2RGB)
+            if name.startswith('f5/'):
+                stem = name.split('/')[1][:-4]
+                buf = np.fromfile((pano_paths or {})[stem], np.uint8)
+                pano = cv2.cvtColor(cv2.imdecode(buf, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+                cache[name] = cubemap.face_from_pano(pano, cubemap.down_rotation(), DOWN_PX)
+            else:
+                cache[name] = cv2.cvtColor(cv2.imread(os.path.join(work, 'images', name)), cv2.COLOR_BGR2RGB)
         return cache[name]
 
     L = np.asarray(layout_poly, float)
@@ -252,7 +294,8 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
         P = O + su[None, :, None] * u + (ceil - floor - sv)[:, None, None] * np.array([0, 1.0, 0])  # row 0 = top
         off = (wall_offsets or {}).get(i)
         tol = 0.08 + (abs(off) if off is not None else 0.2)
-        img, mask = _paint(P, N, frames, depths, images, size, tol)
+        P = _displace(P, N, scene_rc)
+        img, mask = _paint(P, N, frames, depths, images, size, 0.08)
         img = _fill(img, mask)
         A = np.array([a[0], floor, a[1]])
         B = np.array([b[0], floor, b[1]])
@@ -274,7 +317,14 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
     T = _ear_clip(L)
     for name, y, N in (('structure_floor', floor, np.array([0, 1.0, 0])), ('structure_ceiling', ceil, np.array([0, -1.0, 0]))):
         P = np.stack(np.broadcast_arrays(xs[None, :], np.full((h, w), y), zs[:, None]), -1)  # row r = z
-        img, mask = _paint(P, N, frames, depths, images, size, 0.08)
+        bad = None
+        if contents is not None and name == 'structure_floor' and len(contents.vertices):
+            from scipy.spatial import cKDTree
+            low = contents.vertices[contents.vertices[:, 1] < floor + 0.8]
+            if len(low):
+                dd, _ = cKDTree(low[:, [0, 2]]).query(P.reshape(-1, 3)[:, [0, 2]], distance_upper_bound=FLOOR_MARGIN)
+                bad = np.isfinite(dd)  # floor right next to furniture: contact shadows / edges (dark outlines)
+        img, mask = _paint(P, N, frames, depths, images, size, 0.08, bad)
         img = _fill(img, mask)
         V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
         UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]
