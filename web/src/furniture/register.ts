@@ -29,7 +29,18 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
       ? `비워 두면 기본값을 써요. 기본값 = 실제 사무실 3D 스캔(AI Hub 048) ${n}개의 중간값. 줄자로 재서 넣으면 더 정확해요.`
       : '이 종류는 스캔 자료가 없어 임시 기본값을 써요. 가능하면 직접 재서 넣어 주세요.';
   }
-  catSelect.addEventListener('change', showDefaults);
+  catSelect.addEventListener('change', () => {
+    // 12/23 bug: the 360 pick guessed depth with the category chosen at pick time (default desk) ->
+    // a chair got desk's depth ratio. Re-guess it on change unless the user typed their own depth.
+    if (tripodCm && dimInputs.d.value === String(tripodCm.d)) {
+      const def = defaultDims(catSelect.value as Category);
+      tripodCm.d = Math.round(tripodCm.w * def.d / def.w);
+      dimInputs.d.value = String(tripodCm.d);
+    }
+    const note = defaultNote.textContent;
+    showDefaults();
+    if (tripodCm) defaultNote.textContent = note; // keep the 360 explanation
+  });
   showDefaults();
 
   async function setPhoto(files: File[]) {

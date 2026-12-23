@@ -27,7 +27,8 @@ step "4/7 python venv + torch (CUDA wheels)"
 source ~/rp-venv/bin/activate
 pip install -q -U pip wheel setuptools
 python -c "import torch" 2>/dev/null || pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cu130
-pip install -q -r ~/room-planner/worker/requirements.txt huggingface_hub
+# einops/scipy: preinstalled on Colab, BiRefNet remote code needs einops (12/22)
+pip install -q -r ~/room-planner/worker/requirements.txt huggingface_hub einops scipy
 python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version.cuda, 'gpu ok', torch.cuda.is_available())"
 CUDA_MM=$(python -c "import torch; print(torch.version.cuda)")
 

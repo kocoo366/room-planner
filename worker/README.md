@@ -42,6 +42,13 @@ Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-
 6. Start: `.venv\Scripts\python.exe worker\local_worker.py`. The output must show `HorizonNet ready on cuda`. The first room downloads MoGe-2 (about 1.3 GB).
 7. 360 import also runs here, with the camera plugged into this laptop (see above).
 
+**GPU notes for this laptop (12/22, also for the 3DGS/SfM tools):**
+- Remote access: use Chrome Remote Desktop, not RDP. In an RDP session Vulkan does not see the NVIDIA GPU.
+- The laptop has AMD integrated graphics + the RTX 2060. An old AMD Vulkan layer (`VK_LAYER_AMD_switchable_graphics` 1.2.133) breaks the GPU list. Turn it off once in an admin PowerShell: `setx DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1 1 /M`
+- NVIDIA driver 580 or newer (CUDA COLMAP); now 621.47.
+- Check: `vulkaninfo --summary` lists `NVIDIA GeForce RTX 2060 with Max-Q Design`.
+- PowerShell: temporary variables are `$env:NAME="value"`; quote arguments that contain commas.
+
 **Update after a code change (12/22: doors/windows):** stop the worker (Ctrl+C), then
 ```
 cd C:\dev\room-planner; git pull

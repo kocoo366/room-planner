@@ -12,6 +12,7 @@ Axes: meters, Y-up; w = x, h = y, d = z, front = +z. Rotation only about y.
 import inspect
 import io
 import os
+import tempfile
 import time
 
 import numpy as np
@@ -135,6 +136,7 @@ def handle(sb, job):
     img = Image.open(io.BytesIO(sb.storage.from_('inputs').download(key))).convert('RGB')
 
     measured = None
+    fit_alpha = None  # item mask of the 360 crop -> model fit after generation (furniture_fit)
     if p.get('dims_source') == 'tripod_360' and p.get('pano_view'):
         # 12/22: crop of a tripod 360 photo -> (1) size again from the item's own outline (the user's box is
         # rough), (2) thin parts (power cable) removed from the outline that TRELLIS gets, so not in the 3D either.
@@ -147,6 +149,7 @@ def handle(sb, job):
                 rm.to('cuda')
             rg = rm(img.copy()).convert('RGBA')
             alpha = np.array(rg)[..., 3]
+            fit_alpha = alpha
             clean = furniture_measure.clean_mask(alpha)
             m, box = furniture_measure.refine(clean, {**p, 'pano_view': {**p['pano_view'], 'size': alpha.shape[1]}})
             measured = {'picker': dims, 'outline': m, 'box': box}
@@ -181,10 +184,32 @@ def handle(sb, job):
     del mesh_out
     torch.cuda.empty_cache()
 
+    if fit_alpha is not None:
+        # 12/23: place the model itself in the crop (camera at tripod height, standing on the floor) and take
+        # the size that matches the item's outline: works for items standing at an angle (box measure does not).
+        try:
+            from pipelines import furniture_fit
+            mv = glb if hasattr(glb, 'faces') else glb.to_geometry()
+            raw = np.asarray(mv.vertices) / np.asarray(info['axis_scale'])  # undo the per-axis stretch
+            t1 = time.time()
+            fr = furniture_fit.fit(raw, mv.faces, fit_alpha, {**p['pano_view'], 'size': fit_alpha.shape[1]},
+                                   float(p['tripod_height_m']), dims)
+            measured = {**(measured or {}), 'fit': fr, 'fit_seconds': round(time.time() - t1, 1)}
+            if fr and fr['iou'] >= furniture_fit.MIN_IOU and all(0.05 <= fr['dims'][k] <= 5 for k in 'wdh'):
+                new = fr['dims']
+                glb.apply_transform(np.diag([new['w'] / dims['w'], new['h'] / dims['h'], new['d'] / dims['d'], 1.0]))
+                dims = {k: new[k] for k in ('w', 'd', 'h')}
+                data = glb.export(file_type='glb', extension_webp=True)
+                info['fit_applied'] = True
+        except Exception as e:
+            measured = {**(measured or {}), 'fit_error': f'{type(e).__name__}: {e}'}
+            print(f'  model fit skipped: {e}', flush=True)
+
     jid = job['id']
-    os.makedirs('/content/out', exist_ok=True)
-    try:
-        save_views(glb, f'/content/out/{jid}_views.png')
+    try:  # debug views: /content/out on Colab, temp dir elsewhere (WSL laptop)
+        dbg = '/content/out' if os.path.isdir('/content') else os.path.join(tempfile.gettempdir(), 'furniture_out')
+        os.makedirs(dbg, exist_ok=True)
+        save_views(glb, f'{dbg}/{jid}_views.png')
     except Exception as e:  # debug only
         print('views.png failed:', e)
     out = sb.storage.from_('outputs')
