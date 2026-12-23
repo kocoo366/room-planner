@@ -108,12 +108,17 @@ def has_cuda(colmap: str) -> bool:
 
 
 def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list[str], log, threads: int = -1,
-                gpu: bool = False) -> dict:
+                gpu: bool = False, mapper: str = 'incremental') -> dict:
+    """mapper: 'incremental' (COLMAP mapper, 12/22 default) or 'global' (global_mapper = GLOMAP in COLMAP 4.2;
+    for long videos: OOOSplat's incremental SfM took 6 h on 1824 lounge frames). Features/matches are shared."""
     img = os.path.join(work, 'images')
     db = os.path.join(work, 'database.db')
-    sparse = os.path.join(work, 'sparse')
-    times = {'gpu': gpu}
-    if not os.path.exists(os.path.join(sparse, 'done')):
+    sparse = os.path.join(work, 'sparse' if mapper == 'incremental' else 'sparse_global')
+    matched = os.path.join(work, 'matched')
+    if os.path.exists(os.path.join(work, 'sparse', 'done')) and not os.path.exists(matched):
+        open(matched, 'w').close()  # runs before 12/23: matching finished when the incremental model was done
+    times = {'gpu': gpu, 'mapper_kind': mapper}
+    if not os.path.exists(matched):
         if os.path.exists(db):
             os.remove(db)
         with open(os.path.join(work, 'rig.json'), 'w') as fh:
@@ -126,18 +131,29 @@ def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list
                                  '--FeatureExtraction.num_threads', str(threads)], log)
         times['rig'] = run([colmap, 'rig_configurator', '--database_path', db,
                             '--rig_config_path', os.path.join(work, 'rig.json')], log)
-        pr = pairs(video, spots, window=6, loop_step=4, spot_step=2)
+        # loop / spot pairs grow with the square of the frames: keep ~60 loop frames and ~100 per spot (12/23,
+        # lounge 3 min = ~680 frames would otherwise be ~250k pairs)
+        pr = pairs(video, spots, window=6, loop_step=max(4, len(video) // 60), spot_step=max(2, len(video) // 100))
         with open(os.path.join(work, 'pairs.txt'), 'w') as fh:
             fh.writelines(f'{a} {b}\n' for a, b in pr)
         times['pairs'] = len(pr)
         times['matching'] = run([colmap, 'matches_importer', '--database_path', db,
                                  '--match_list_path', os.path.join(work, 'pairs.txt'), '--match_type', 'pairs',
                                  '--FeatureMatching.use_gpu', str(int(gpu)), '--FeatureMatching.num_threads', str(threads)], log)
+        open(matched, 'w').close()
+    if not os.path.exists(os.path.join(sparse, 'done')):
         os.makedirs(sparse, exist_ok=True)
-        times['mapper'] = run([colmap, 'mapper', '--database_path', db, '--image_path', img, '--output_path', sparse,
-                               '--Mapper.ba_refine_focal_length', '0', '--Mapper.ba_refine_principal_point', '0',
-                               '--Mapper.ba_refine_extra_params', '0', '--Mapper.ba_refine_sensor_from_rig', '0',
-                               '--Mapper.num_threads', str(threads)], log)
+        if mapper == 'global':
+            times['mapper'] = run([colmap, 'global_mapper', '--database_path', db, '--image_path', img, '--output_path', sparse,
+                                   '--GlobalMapper.ba_refine_focal_length', '0', '--GlobalMapper.ba_refine_principal_point', '0',
+                                   '--GlobalMapper.ba_refine_extra_params', '0', '--GlobalMapper.refine_sensor_from_rig', '0',
+                                   '--GlobalMapper.gp_use_gpu', str(int(gpu)), '--GlobalMapper.ba_ceres_use_gpu', str(int(gpu)),
+                                   '--GlobalMapper.num_threads', str(threads)], log)
+        else:
+            times['mapper'] = run([colmap, 'mapper', '--database_path', db, '--image_path', img, '--output_path', sparse,
+                                   '--Mapper.ba_refine_focal_length', '0', '--Mapper.ba_refine_principal_point', '0',
+                                   '--Mapper.ba_refine_extra_params', '0', '--Mapper.ba_refine_sensor_from_rig', '0',
+                                   '--Mapper.num_threads', str(threads)], log)
         open(os.path.join(sparse, 'done'), 'w').close()
     models = sorted(d for d in os.listdir(sparse) if d.isdigit())
     best, best_n = None, -1

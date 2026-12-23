@@ -29,6 +29,8 @@ def main():
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
     ap.add_argument('--tripod', type=float, default=float(os.environ.get('TRIPOD_HEIGHT_M', 1.4)))
+    ap.add_argument('--mapper', choices=['incremental', 'global'], default=os.environ.get('RECON_MAPPER', 'incremental'),
+                    help='global = GLOMAP (COLMAP 4.2 global_mapper), for long videos')
     a = ap.parse_args()
     if os.environ.get('RECON_ENABLED', '0') != '1':
         sys.exit('RECON_ENABLED is not 1: video reconstruction is switched off (PowerShell: $env:RECON_ENABLED="1")')
@@ -56,7 +58,7 @@ def main():
     print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
 
     vids = [os.path.splitext(n)[0] for n in video]
-    rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log, gpu=gpu)
+    rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log, gpu=gpu, mapper=a.mapper)
     images = sfm.read_images(rec['model_txt'])
     poses = sfm.frame_poses(images)
     reg_v = sum(1 for v in vids if v in poses)
@@ -68,7 +70,7 @@ def main():
     res.update({'video': os.path.basename(a.video), 'frames': len(vids), 'frames_registered': reg_v,
                 'spots_registered': reg_s, 'models': rec['models'], 'times': rec['times'],
                 'seconds': round(time.time() - t0)})
-    with open(os.path.join(work, 'result.json'), 'w', encoding='utf-8') as fh:
+    with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
         json.dump(res, fh, ensure_ascii=False, indent=1)
     print(json.dumps(res, ensure_ascii=False, indent=1))
 
