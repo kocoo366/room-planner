@@ -503,3 +503,14 @@ button.card.furn:active { transform: scale(0.98); }
 @media (max-width: 600px) {
   .seg button { gap: var(--sp-1); padding: 0 var(--sp-2); font-size: 14px; white-space: nowrap; }
 }
+
+/* laptop busy flag (12/23): top bar pill + menu */
+#station { margin: 0; }
+.st-pill { display: inline-flex; align-items: center; gap: var(--sp-2); height: 32px; padding: 0 var(--sp-3); border-radius: 16px; background: var(--bg-2); font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--label-2); cursor: pointer; white-space: nowrap; }
+.st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
+#station.busy .st-pill { background: var(--orange-soft); color: var(--orange); }
+#station.busy .st-dot { background: var(--orange); }
+.station-list { width: 290px; }
+.st-status { margin: var(--sp-1) var(--sp-2) var(--sp-2); font-size: 14px; line-height: 1.45; }
+.st-status small { display: block; color: var(--label-2); font-size: 12px; }
+@media (max-width: 600px) { #station:not(.busy) .st-label { display: none; } .st-pill { padding: 0 var(--sp-2); } }

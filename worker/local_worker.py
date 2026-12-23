@@ -32,7 +32,9 @@ def main():
         sys.exit('worker/.env: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set')
     room_layout.setup(os.environ.get('HORIZONNET_DIR', 'C:/dev/_ext/HorizonNet'))
     loop.register('room_layout', room_layout.handle)
-    loop.run_forever(loop.connect(url, key))
+    # laptop busy flag (supabase/004): no new jobs while a long job runs; STATION_ID=none turns it off
+    station = os.environ.get('STATION_ID', 'laptop')
+    loop.run_forever(loop.connect(url, key), station=None if station == 'none' else station)
 
 
 if __name__ == '__main__':

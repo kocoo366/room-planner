@@ -13,6 +13,8 @@ from typing import Callable
 
 from supabase import Client, create_client
 
+import station as station_flag
+
 POLL_SECONDS = 3
 
 
@@ -72,12 +74,28 @@ def run_one(sb: Client) -> bool:
     return True
 
 
-def run_forever(sb: Client, poll_seconds: float = POLL_SECONDS, retry_errors: bool = True) -> None:
+def run_forever(sb: Client, poll_seconds: float = POLL_SECONDS, retry_errors: bool = True,
+                station: str | None = None) -> None:
+    """station: laptop workers pass 'laptop' -> no new jobs while that busy flag is on (supabase/004).
+    Colab passes nothing and keeps working (it is the stand-in)."""
     n = requeue_stale(sb, retry_errors)
-    print(f"worker started; handlers={sorted(HANDLERS)}; requeued {n} stale/failed job(s). Stop: interrupt the cell.", flush=True)
+    print(f"worker started; handlers={sorted(HANDLERS)}; requeued {n} stale/failed job(s)"
+          f"{f'; obeys busy flag {station!r}' if station else ''}. Stop: interrupt the cell.", flush=True)
     idle_since = time.time()
+    was_paused = False
     while True:
         try:
+            pause = station_flag.is_paused(sb, station) if station else None
+            if pause:
+                if not was_paused:
+                    print(f"[{time.strftime('%H:%M:%S')}] paused (busy flag: {pause.get('reason') or '-'}, "
+                          f"until {pause.get('until')}); jobs wait in the queue", flush=True)
+                was_paused = True
+                time.sleep(poll_seconds)
+                continue
+            if was_paused:
+                print(f"[{time.strftime('%H:%M:%S')}] busy flag off, taking jobs again", flush=True)
+                was_paused = False
             if run_one(sb):
                 idle_since = time.time()
                 continue

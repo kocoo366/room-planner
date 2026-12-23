@@ -1,12 +1,17 @@
 // Recent jobs list with status; polls every 3 s while any job is pending/running.
 import { supabase, type Job } from '../api/client';
 import { h } from './dom';
+import { stationBusy } from './station-badge';
 
 const TYPE_LABEL: Record<string, string> = { ping: '연결 테스트', furniture3d: '가구 3D', room_layout: '방 만들기' };
 const STATUS_LABEL: Record<string, string> = { pending: '⏳ 대기 중', running: '⚙ 처리 중', done: '✓ 완료', error: '✕ 오류' };
 
 export function mountJobsPanel(root: HTMLElement) {
   const list = h('ul', { class: 'jobs' });
+  const note = h('p', { class: 'hint warn-text', hidden: true }, '노트북이 긴 작업 중이라, 대기 중인 방·가구 작업은 그 작업이 끝난 뒤 처리돼요.');
+  let anyPending = false;
+  const showNote = () => { note.hidden = !(anyPending && stationBusy()); };
+  window.addEventListener('station', showNote);
   let timer: number | undefined;
 
   async function refresh() {
@@ -34,11 +39,13 @@ export function mountJobsPanel(root: HTMLElement) {
       }),
     );
     if (!jobs.length) list.replaceChildren(h('li', {}, '아직 작업이 없습니다'));
+    anyPending = jobs.some((j) => j.status === 'pending');
+    showNote();
     clearTimeout(timer);
     if (jobs.some((j) => j.status === 'pending' || j.status === 'running')) timer = window.setTimeout(refresh, 3000);
   }
 
-  root.replaceChildren(h('h3', {}, '최근 작업'), list);
+  root.replaceChildren(h('h3', {}, '최근 작업'), note, list);
   refresh();
   return { refresh };
 }

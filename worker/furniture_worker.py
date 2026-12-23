@@ -35,7 +35,9 @@ def main():
     furniture3d.setup(trellis_setup.prepare(None, local=True))
     print('pipeline:', furniture3d.PIPELINE_TYPE, flush=True)
     loop.register('furniture3d', furniture3d.handle)
-    loop.run_forever(loop.connect(url, key))
+    # laptop busy flag (supabase/004): no new jobs while a long job runs; STATION_ID=none turns it off
+    station = os.environ.get('STATION_ID', 'laptop')
+    loop.run_forever(loop.connect(url, key), station=None if station == 'none' else station)
 
 
 if __name__ == '__main__':
