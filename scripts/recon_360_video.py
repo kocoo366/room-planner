@@ -34,6 +34,7 @@ def main():
     ap.add_argument('--split', action='store_true', help='mesh.glb -> room_split.glb: rebuilt structure + existing furniture (R3)')
     ap.add_argument('--layout-room', default='', help='room id of the checked 360 layout (merged room): its outline decides the walls of --split')
     ap.add_argument('--empty-panos', default='', help='folder with <photo>_empty.jpg from scripts/defurnish_pano.py: --split textures the room from them')
+    ap.add_argument('--layout-json', default='', help='test: JSON [[x, z], ...] outline in the mesh frame that replaces the --layout-room outline (nothing is saved to the room)')
     ap.add_argument('--publish', action='store_true', help='write each spot pose into its room (room.recon_pose) for the merge screen; needs --rooms')
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
@@ -109,6 +110,10 @@ def main():
             ref_id = res['spots'][res['reference_spot']]['room_id']
             rooms = align.fetch_rooms([a.layout_room, ref_id])
             lay = split_mod.layout_in_mesh_frame(rooms[a.layout_room], ref_id, rooms[ref_id])
+        if a.layout_json:
+            with open(a.layout_json, encoding='utf-8') as fh:
+                lay = json.load(fh)
+            print(f'layout replaced from {a.layout_json} ({len(lay)} corners)', flush=True)
         sr = split_mod.split(mp, os.path.join(work, 'room_split.glb'), res.get('path_in_ref_plan', []), layout_poly=lay,
                              photos=(work, rec['model_txt'], res['plan_from_sfm'],
                                      [k for k, v in res['spots'].items() if v.get('pose_ok')], paths, empty) if lay is not None else None)
