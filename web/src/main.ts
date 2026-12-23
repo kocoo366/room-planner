@@ -3,11 +3,11 @@ import { createJob, waitForJob } from './api/client';
 import { mountRoomCapture } from './capture/room';
 import { mountFurnitureRegister } from './furniture/register';
 import { mountJobsPanel } from './shared/jobs-panel';
-import { h } from './shared/dom';
 import { mountRoomEditor } from './room/editor';
 import { mountSensorCheck } from './shared/sensor-check';
 import { mountLayoutEditor } from './editor/layout';
 import { mountHome } from './shared/home';
+import { mountLanding } from './shared/landing';
 import { listRooms } from './api/rooms';
 
 const info = document.getElementById('info')!;
@@ -33,23 +33,28 @@ pingBtn.onclick = async () => {
 };
 
 // 12/21 UX pass: home (내 공간) -> new room / one room's workspace (1 모양 확인 -> 2 가구 놓기) / add furniture.
-// Routes: #home, #new, #furniture[/<roomId>], #room/<id>/shape, #room/<id>/place
+// Routes: (none) / #start landing, #home, #new, #furniture[/<roomId>], #room/<id>/shape, #room/<id>/place[/<layoutId>]
 const panels = Array.from(document.querySelectorAll<HTMLElement>('.jobs-box')).map(mountJobsPanel);
 const refreshJobs = () => panels.forEach((p) => p.refresh());
 const go = (hash: string) => { if (location.hash !== hash) location.hash = hash; else route(); };
 let lastRoom: string | null = null;
 
 const home = mountHome(document.getElementById('home')!, {
-  openRoom: (id, step) => go(`#room/${id}/${step}`),
+  openRoom: (id, step, layoutId) => go(`#room/${id}/${step}${layoutId ? `/${layoutId}` : ''}`),
   newRoom: () => go('#new'),
   addFurniture: () => go('#furniture'),
 });
 mountRoomCapture(document.getElementById('room')!, refreshJobs, () => roomEditor.drawNew());
 mountFurnitureRegister(document.getElementById('furniture')!, refreshJobs);
 mountSensorCheck(document.getElementById('sensor')!);
-const tools = h('details', { class: 'tools' }, h('summary', {}, '도구 (연결 테스트 · 센서 확인)'), document.querySelector('.view-bar')!);
-const layoutEditor = mountLayoutEditor(document.getElementById('view')!, tools, {
+mountLanding(document.getElementById('start')!, { start: () => go('#home'), newRoom: () => go('#new') });
+// tools (ping / sensor) = for any screen -> top bar menu (12/23 user), closes on an outside tap
+const toolsMenu = document.getElementById('tools') as HTMLDetailsElement;
+document.addEventListener('click', (e) => { if (toolsMenu.open && !toolsMenu.contains(e.target as Node)) toolsMenu.open = false; });
+const layoutEditor = mountLayoutEditor(document.getElementById('view')!, undefined, {
   onAddFurniture: () => go(`#furniture/${lastRoom ?? ''}`),
+  onDone: (roomId, layoutId) => go(`#room/${roomId}/done/${layoutId}`),
+  onEdit: (roomId, layoutId) => go(`#room/${roomId}/place${layoutId ? `/${layoutId}` : ''}`),
 });
 const roomEditor = mountRoomEditor(document.getElementById('roomedit')!, {
   onRoom: (row) => { lastRoom = row.id; history.replaceState(null, '', `#room/${row.id}/shape`); crumb.textContent = row.name ?? '방'; },
@@ -60,10 +65,11 @@ const roomEditor = mountRoomEditor(document.getElementById('roomedit')!, {
 const crumb = document.getElementById('crumb')!;
 const back = document.getElementById('back') as HTMLButtonElement;
 const steps = Array.from(document.querySelectorAll<HTMLButtonElement>('#steps button'));
-document.getElementById('brand')!.onclick = () => go('#home');
+document.getElementById('brand')!.onclick = () => go('#start');
 let backTo = '#home';
 back.onclick = () => go(backTo);
-steps.forEach((b) => (b.onclick = () => lastRoom && go(`#room/${lastRoom}/${b.dataset.step}`)));
+steps.forEach((b) => (b.onclick = () => lastRoom && go(`#room/${lastRoom}/${b.dataset.step}${b.dataset.step !== 'shape' && lastLayout ? `/${lastLayout}` : ''}`)));
+let lastLayout: string | null = null;
 
 async function roomName(id: string) {
   try {
@@ -75,19 +81,21 @@ async function roomName(id: string) {
 }
 
 function route() {
-  const [page, id, step] = location.hash.slice(1).split('/');
+  const [page, id, step, layoutId] = location.hash.slice(1).split('/');
   let show = 'home';
   backTo = '#home';
   crumb.textContent = '';
   document.body.classList.remove('in-room');
-  if (page === 'room' && id && (step === 'shape' || step === 'place')) {
-    show = step;
+  if (page === 'room' && id && (step === 'shape' || step === 'place' || step === 'done')) {
+    show = step === 'shape' ? 'shape' : 'place'; // step 3 = the place page in view-only mode
+    if (lastRoom !== id) lastLayout = null;
     lastRoom = id;
+    if (layoutId) lastLayout = layoutId;
     document.body.classList.add('in-room');
     steps.forEach((b) => b.classList.toggle('on', b.dataset.step === step));
     roomName(id).then((n) => { if (lastRoom === id) crumb.textContent = n; });
     if (step === 'shape') roomEditor.open(id);
-    else layoutEditor.open(id);
+    else layoutEditor.open(id, layoutId, step === 'done');
   } else if (page === 'new') {
     show = 'new';
     crumb.textContent = '새 방 만들기';
@@ -97,10 +105,13 @@ function route() {
     crumb.textContent = '가구 추가';
     if (id) backTo = `#room/${id}/place`;
     refreshJobs();
-  } else {
+  } else if (page === 'home') {
     home.refresh();
+  } else {
+    show = 'start';
   }
-  document.body.classList.toggle('at-home', show === 'home');
+  document.body.classList.toggle('at-home', show === 'home' || show === 'start');
+  document.body.classList.toggle('at-start', show === 'start');
   document.querySelectorAll<HTMLElement>('.page').forEach((p) => p.classList.toggle('on', p.id === `page-${show}`));
 }
 // old tab links (#room = capture, #roomedit, #view) -> new routes

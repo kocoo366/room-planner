@@ -125,15 +125,15 @@
 | ID | 상태 | 근거(파일·커밋·수치) | 메모 |
 |---|---|---|---|
 | G0 | 완료 | OOOSplat, 대표이사실 23.9 s: 144/144 등록, 학습 6분 17초, 1,096,196 스플랫, 전체 11분 40초 (CLAUDE.md §10, 커밋 caefe5e·978495d) | 수치는 기록돼 있음. 화질 스크린샷만 보류. 파일럿은 회의실이 아니라 대표이사실 |
-| G1 | 일부 | `recon` 브랜치 3aac1ea: `scripts/recon_360_video.py`, `worker/pipelines/recon/{cubemap,sfm,align}.py` | Brush 단계·`RECON_ENABLED` 없음. GLOMAP은 COLMAP 4.2.1에 통합. 사무실 PC CPU로만 실행 |
+| G1 | 일부 | `recon` 브랜치 3aac1ea + c952e3f: `scripts/recon_360_video.py`, `worker/pipelines/recon/{cubemap,sfm,align}.py`, `worker/setup_recon.ps1` | 12/23: COLMAP GPU 자동 감지, `RECON_ENABLED=1`일 때만 실행, 노트북에 COLMAP CUDA + FFmpeg 설치됨(사용자). 노트북 GPU 실행은 라운지 OOOSplat 끝난 뒤. Brush 단계 없음 |
 | G2 | 일부 | 대표이사실 3지점 등록, 방향 잔차 ≤ 1.1°, 020·021 윤곽 6~13 cm, 배율 편차 4.5 % | `register_spots.py` 대신 리그 프레임으로 함께 등록. 합치기 화면 연결·`pose_source` 없음 |
 | G2b | 미착수 | — | 12/23 추가 |
-| G3 | 미착수 | `web/package.json`에 Spark 없음 | |
-| G4 | 미착수 | — | |
+| G3 | 미착수 | `web/package.json`에 Spark 없음 | 12/23 변경: 자유 이동은 방 메시(G2b)가 기본, 3DGS 보기는 **사용자 선택 옵션**(마감 전에 만듦, 시간 안내) |
+| G4 | 미착수 | — | 12/23: 방 메시도 Supabase에 게시(GLB ≤ 15 MB, room.json mesh 칸) |
 | G5 | 미착수 | — | 기준을 대표이사실 일관성 기준으로 변경(12/23) |
 | R1 | 일부 | = G2 | |
 | R2 | 일부 | `depth_check.py`(MoGe-2), `room_layout.prune_false_corners` | SfM 기반 교정 없음. 022 기둥 오인은 SfM 점으로 손 확인만 |
-| R3 | 미착수 | CLAUDE.md §11(S1 v2)에만 있음 | |
+| R3 | 미착수 | CLAUDE.md §11(S1 v2)에만 있음 | 12/23 사용자 결정: 마감 전에 **빈 방 메시**(구조/기존 가구 분리, 숨기기 버튼)와 **3DGS 방 바깥 자르기**만 함. 사람 지우기·스플랫 속 가구 지우기·인페인팅은 마감 뒤 |
 | U4-1 | 완료(제안 수준) | `worker/pipelines/openings.py`, Grounding DINO tiny(Apache-2.0) | |
 | U4-2 | 미착수 | — | |
 | U4-3 | 미착수 | 계약에 furniture3d `views[]`만 허용, 코드 미사용 | 실제 가구 방향은 360 사진에서 고르기 + `furniture_fit.py` |

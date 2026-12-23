@@ -6,7 +6,7 @@ export interface FurnitureRow {
   id: string;
   name: string | null;
   category: Category;
-  dims_m: { w: number; d: number; h: number; deleted?: boolean };
+  dims_m: { w: number; d: number; h: number; deleted?: boolean; generated?: { w: number; d: number; h: number } };
   glb_path: string | null;
   thumb_path: string | null;
   created_at: string;
@@ -55,4 +55,27 @@ export async function saveLayout(id: string | null, roomId: string, name: string
   const { data, error } = await q.select().single();
   if (error) throw new Error(`배치 저장 실패: ${error.message}`);
   return data as LayoutRow;
+}
+
+/** All saved layouts (home "배치한 방"). */
+export async function listAllLayouts(limit = 200): Promise<LayoutRow[]> {
+  const { data, error } = await supabase().from('layouts').select('*').order('updated_at', { ascending: false }).limit(limit);
+  if (error) throw new Error(`배치 목록 조회 실패: ${error.message}`);
+  return data as LayoutRow[];
+}
+
+/**
+ * Edit a furniture's name / size (12/23 user). No new model: the GLB stays, the editor stretches it per axis
+ * to dims_m (its box). The first edit keeps the generated size in dims_m.generated.
+ */
+export async function updateFurniture(f: FurnitureRow, patch: { name?: string; dims?: { w: number; d: number; h: number } }): Promise<FurnitureRow> {
+  const row: Record<string, unknown> = {};
+  if (patch.name !== undefined) row.name = patch.name;
+  if (patch.dims) {
+    const gen = f.dims_m.generated ?? { w: f.dims_m.w, d: f.dims_m.d, h: f.dims_m.h };
+    row.dims_m = { ...f.dims_m, ...patch.dims, generated: gen };
+  }
+  const { data, error } = await supabase().from('furniture').update(row).eq('id', f.id).select().single();
+  if (error) throw new Error(`가구 저장 실패: ${error.message}`);
+  return data as FurnitureRow;
 }

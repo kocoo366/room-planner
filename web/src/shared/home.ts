@@ -2,12 +2,14 @@
 // what is still being made, and my furniture. One obvious next action per card.
 import { supabase, outputUrl, type Job } from '../api/client';
 import { deleteRoom, listRooms, type RoomRow } from '../api/rooms';
-import { deleteFurniture, listFurniture, type FurnitureRow } from '../api/layouts';
+import { deleteFurniture, listAllLayouts, listFurniture, type FurnitureRow, type LayoutRow } from '../api/layouts';
 import type { RoomJson } from '../room/model';
-import { h } from './dom';
+import { footprint } from '../editor/geom';
+import { openFurnitureDetail } from '../furniture/detail';
+import { h, pager } from './dom';
 
 export interface HomeNav {
-  openRoom: (id: string, step: 'shape' | 'place') => void;
+  openRoom: (id: string, step: 'shape' | 'place' | 'done', layoutId?: string) => void;
   newRoom: () => void;
   addFurniture: () => void;
 }
@@ -27,7 +29,7 @@ function roomSize(r: RoomJson) {
 }
 
 /** Floor plan thumbnail (cheap: one SVG path, no WebGL per card). */
-function planThumb(r: RoomJson): SVGSVGElement {
+function planThumb(r: RoomJson, items: [number, number][][] = []): SVGSVGElement {
   const xs = r.floor_polygon.map((p) => p[0]);
   const zs = r.floor_polygon.map((p) => p[1]);
   const x0 = Math.min(...xs), z0 = Math.min(...zs);
@@ -40,7 +42,24 @@ function planThumb(r: RoomJson): SVGSVGElement {
   path.setAttribute('d', 'M' + r.floor_polygon.map((p) => `${p[0]} ${p[1]}`).join('L') + 'Z');
   path.setAttribute('stroke-width', String(Math.max(w, d) * 0.025));
   svg.append(path);
+  for (const fp of items) {
+    const q = document.createElementNS(NS, 'path');
+    q.setAttribute('d', 'M' + fp.map((p) => `${p[0]} ${p[1]}`).join('L') + 'Z');
+    q.setAttribute('class', 'fp');
+    q.setAttribute('stroke-width', String(Math.max(w, d) * 0.012));
+    svg.append(q);
+  }
   return svg;
+}
+
+type Sort = 'new' | 'old' | 'name' | 'area';
+const SORTS: [Sort, string][] = [['new', '최신순'], ['old', '오래된순'], ['name', '이름순'], ['area', '넓은순']];
+// fewer per page on phones (12/23 user: phones would scroll forever)
+const phone = () => window.matchMedia('(max-width: 600px)').matches;
+const PAGE = { rooms: 8, layouts: 6, furn: 12 };
+function pageSizes() {
+  const p = phone();
+  PAGE.rooms = p ? 4 : 8; PAGE.layouts = p ? 4 : 6; PAGE.furn = p ? 6 : 12;
 }
 
 function when(iso: string) {
@@ -49,7 +68,18 @@ function when(iso: string) {
 
 export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => void } {
   const roomsGrid = h('div', { class: 'cards' });
+  const roomsPager = h('div', {});
   const spotsBox = h('div', {});
+  const layoutsGrid = h('div', { class: 'cards' });
+  const layoutsPager = h('div', {});
+  const furnPager = h('div', {});
+  const page = { rooms: 0, layouts: 0, furn: 0 };
+  let spotsOpen = false; // kept across re-renders (12/23 bug: the list folded itself on every poll)
+  let sort = (localStorage.getItem('rp.sort') as Sort) || 'new';
+  const sortPick = h('select', { 'aria-label': '정렬' }, ...SORTS.map(([v, l]) => h('option', { value: v }, l)));
+  sortPick.value = sort;
+  sortPick.onchange = () => { sort = sortPick.value as Sort; localStorage.setItem('rp.sort', sort); page.rooms = 0; render(); };
+  let lastLayouts: LayoutRow[] = [];
   const making = h('div', { class: 'making' });
   const furnGrid = h('div', { class: 'cards small' });
   const status = h('div', { class: 'status' });
@@ -107,20 +137,18 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   }
 
   root.replaceChildren(
-    h('section', { class: 'hero' },
-      h('h1', {}, '사진 한 장으로 방을 만들고, 가구를 놓아 보세요'),
-      h('p', {}, '도면도 줄자도 필요 없어요. 360 카메라로 찍으면 방 모양과 크기를 자동으로 만들어요.'),
-      h('ol', { class: 'steps' },
-        h('li', {}, h('b', {}, '방 만들기'), h('span', {}, '360 카메라로 찍고 노트북에 연결')),
-        h('li', {}, h('b', {}, '모양 확인'), h('span', {}, '벽 길이·높이를 확인하고 고치기')),
-        h('li', {}, h('b', {}, '가구 놓기'), h('span', {}, '가구 사진 → 3D, 끌어서 배치')))),
     making,
     selBar,
-    h('div', { class: 'sec-head' }, h('h2', {}, '내 공간'), h('div', { class: 'sec-btns' }, selBtns[0], h('button', { type: 'button', class: 'btn primary', onclick: nav.newRoom }, '+ 새 방 만들기'))),
-    roomsGrid,
+    // finished work first (12/23 user)
+    h('div', { class: 'sec-head' }, h('h2', {}, '배치한 방')),
+    layoutsGrid, layoutsPager,
+    h('div', { class: 'sec-head' }, h('h2', {}, '내 공간'),
+      h('div', { class: 'sec-btns' }, sortPick, selBtns[0], h('button', { type: 'button', class: 'btn primary', onclick: nav.newRoom }, '+ 새 방'))),
+    roomsGrid, roomsPager,
     spotsBox,
-    h('div', { class: 'sec-head' }, h('h2', {}, '내 가구'), h('div', { class: 'sec-btns' }, selBtns[1], h('button', { type: 'button', class: 'btn', onclick: nav.addFurniture }, '+ 가구 추가'))),
-    furnGrid,
+    h('div', { class: 'sec-head' }, h('h2', {}, '내 가구'),
+      h('div', { class: 'sec-btns' }, selBtns[1], h('button', { type: 'button', class: 'btn', onclick: nav.addFurniture }, '+ 가구 추가'))),
+    furnGrid, furnPager,
     status,
   );
 
@@ -142,11 +170,35 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
       h('button', { type: 'button', class: 'card-hit', 'aria-label': `${r.name ?? '방'} 모양 확인`, onclick: () => nav.openRoom(r.id, 'shape') }, planThumb(r.room)),
       h('div', { class: 'card-body' },
         h('div', { class: 'card-title' }, r.name ?? '이름 없는 방'),
-        h('div', { class: 'card-meta' }, `${s.w.toFixed(1)} × ${s.d.toFixed(1)} m · ${s.area.toFixed(1)}㎡ · 천장 ${r.room.ceiling_height.toFixed(2)} m`),
-        h('div', { class: 'card-meta' }, when(r.created_at), ...badges),
+        h('dl', { class: 'facts' },
+          h('dt', {}, '크기'), h('dd', {}, `${s.w.toFixed(1)} × ${s.d.toFixed(1)} m`),
+          h('dt', {}, '넓이'), h('dd', {}, `${s.area.toFixed(1)}㎡`),
+          h('dt', {}, '천장'), h('dd', {}, `${r.room.ceiling_height.toFixed(2)} m`),
+          h('dt', {}, '만든 날'), h('dd', {}, when(r.created_at))),
+        h('div', { class: 'card-tags' }, ...badges),
         h('div', { class: 'card-actions' },
-          h('button', { type: 'button', class: 'btn small-btn', onclick: () => nav.openRoom(r.id, 'shape') }, '모양 확인'),
-          h('button', { type: 'button', class: 'btn primary small-btn', onclick: () => nav.openRoom(r.id, 'place') }, '가구 놓기 →'))));
+          h('button', { type: 'button', class: 'btn', onclick: () => nav.openRoom(r.id, 'shape') }, '모양 확인'),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => nav.openRoom(r.id, 'place') }, '가구 놓기 →'))));
+  }
+
+  function layoutCard(l: LayoutRow) {
+    const r = lastRooms.find((x) => x.id === l.room_id);
+    if (!r) return null;
+    const fps = l.scene.items.map((it) => {
+      const f = lastFurn.find((x) => x.id === it.furniture_id);
+      return f ? footprint(f.dims_m.w, f.dims_m.d, it.position[0], it.position[2], it.rotation_y_deg) : null;
+    }).filter((x): x is [number, number][] => !!x);
+    const open = () => nav.openRoom(l.room_id, 'done', l.id);
+    return h('article', { class: 'card' },
+      h('button', { type: 'button', class: 'card-hit', 'aria-label': `${l.name ?? '배치'} 열기`, onclick: open }, planThumb(r.room, fps)),
+      h('div', { class: 'card-body' },
+        h('div', { class: 'card-title' }, l.name ?? '배치'),
+        h('dl', { class: 'facts' },
+          h('dt', {}, '방'), h('dd', {}, r.name ?? '이름 없는 방'),
+          h('dt', {}, '가구'), h('dd', {}, `${l.scene.items.length}개`),
+          h('dt', {}, '저장'), h('dd', {}, when(l.updated_at))),
+        h('div', { class: 'card-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => nav.openRoom(l.room_id, 'place', l.id) }, '고치기'),
+          h('button', { type: 'button', class: 'btn primary', onclick: open }, '완성 보기 →'))));
   }
 
   function furnCard(f: FurnitureRow) {
@@ -158,7 +210,7 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
         f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '', loading: 'lazy' }) : h('div', { class: 'card-ph' }),
         h('div', { class: 'card-body' }, h('div', { class: 'card-title' }, f.name || CAT[f.category])));
     }
-    return h('article', { class: 'card furn' },
+    return h('button', { type: 'button', class: 'card furn', 'aria-label': `${f.name || CAT[f.category]} 자세히`, onclick: () => openFurnitureDetail(f, () => refresh()) },
       f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '', loading: 'lazy' }) : h('div', { class: 'card-ph' }),
       h('div', { class: 'card-body' },
         h('div', { class: 'card-title' }, f.name || CAT[f.category]),
@@ -168,14 +220,16 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   async function refresh() {
     clearTimeout(timer);
     try {
-      const [rooms, furn, jobsRes] = await Promise.all([
+      const [rooms, furn, lays, jobsRes] = await Promise.all([
         listRooms(),
         listFurniture(),
+        listAllLayouts(),
         supabase().from('jobs').select('id,type,status,params,error,created_at,updated_at').neq('type', 'ping')
           .in('status', ['pending', 'running', 'error']).order('created_at', { ascending: false }).limit(12),
       ]);
       lastRooms = rooms;
       lastFurn = furn;
+      lastLayouts = lays;
       render();
       jobsBox(jobsRes.data as Job[] | null);
     } catch (e) {
@@ -185,28 +239,41 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
 
   function render() {
     updateBar();
+    pageSizes();
     const rooms = lastRooms, furn = lastFurn;
-    {
-      // one capture of several spots = raw material for "지점 합치기": folded away so the list shows rooms
-      const isSpot = (r: RoomRow) => ((r.room.capture_group as { spots?: number } | undefined)?.spots ?? 1) > 1;
-      const spots = rooms.filter(isSpot);
-      roomsGrid.replaceChildren(
-        ...rooms.filter((r) => !isSpot(r)).map(roomCard),
-        selecting ? '' : h('button', { type: 'button', class: 'card add', onclick: nav.newRoom }, h('span', { class: 'plus' }, '+'), '새 방 만들기'),
-      );
-      spotsBox.replaceChildren(
-        ...(spots.length
-          ? [h('details', { class: 'spots', open: selecting },
-            h('summary', {}, `여러 지점에서 찍은 사진 ${spots.length}개 (합치기 전)`),
-            h('p', { class: 'hint' }, '큰 방·ㄷ자 방은 지점마다 따로 만들어져요. 아무 지점의 [모양 확인] → [지점 합치기]로 한 방으로 합치세요.'),
-            h('div', { class: 'cards' }, ...spots.map(roomCard)))]
-          : []),
-      );
-      furnGrid.replaceChildren(
-        ...furn.map(furnCard),
-        selecting ? '' : h('button', { type: 'button', class: 'card add', onclick: nav.addFurniture }, h('span', { class: 'plus' }, '+'), '가구 추가'),
-      );
+    // one capture of several spots = raw material for "지점 합치기": folded away so the list shows rooms
+    const isSpot = (r: RoomRow) => ((r.room.capture_group as { spots?: number } | undefined)?.spots ?? 1) > 1;
+    const spots = rooms.filter(isSpot);
+    const main = rooms.filter((r) => !isSpot(r));
+    const area = (r: RoomRow) => roomSize(r.room).area;
+    main.sort((a, b) => sort === 'old' ? a.created_at.localeCompare(b.created_at)
+      : sort === 'name' ? (a.name ?? '').localeCompare(b.name ?? '', 'ko')
+      : sort === 'area' ? area(b) - area(a)
+      : b.created_at.localeCompare(a.created_at));
+    const slice = <T,>(xs: T[], k: keyof typeof PAGE) => {
+      page[k] = Math.min(page[k], Math.max(0, Math.ceil(xs.length / PAGE[k]) - 1));
+      return xs.slice(page[k] * PAGE[k], (page[k] + 1) * PAGE[k]);
+    };
+    const go = (k: keyof typeof PAGE) => (p: number) => { page[k] = p; render(); };
+    roomsGrid.replaceChildren(...(main.length ? slice(main, 'rooms').map(roomCard)
+      : [h('div', { class: 'empty' }, h('p', {}, '아직 방이 없어요.'), h('button', { type: 'button', class: 'btn primary', onclick: nav.newRoom }, '+ 새 방 만들기'))]));
+    roomsPager.replaceChildren(pager(main.length, page.rooms, PAGE.rooms, go('rooms')));
+    spotsBox.replaceChildren();
+    if (spots.length) {
+      const det = h('details', { class: 'spots', open: selecting || spotsOpen },
+        h('summary', {}, `여러 지점에서 찍은 사진 ${spots.length}개 (합치기 전)`),
+        h('p', { class: 'hint' }, '큰 방·ㄷ자 방은 지점마다 따로 만들어져요. 아무 지점의 [모양 확인] → [지점 합치기]로 한 방으로 합치세요.'),
+        h('div', { class: 'cards' }, ...spots.map(roomCard)));
+      det.addEventListener('toggle', () => { if (!selecting) spotsOpen = det.open; });
+      spotsBox.append(det);
     }
+    const lays = lastLayouts.filter((l) => main.some((r) => r.id === l.room_id) || spots.some((r) => r.id === l.room_id));
+    layoutsGrid.replaceChildren(...(lays.length ? slice(lays, 'layouts').map(layoutCard).filter((x): x is HTMLElement => !!x)
+      : [h('div', { class: 'empty' }, h('p', {}, '저장한 배치가 아직 없어요.'), h('p', { class: 'hint' }, '방의 [가구 놓기]에서 가구를 놓고 [저장]하면 여기 모여요.'))]));
+    layoutsPager.replaceChildren(pager(lays.length, page.layouts, PAGE.layouts, go('layouts')));
+    furnGrid.replaceChildren(...(furn.length ? slice(furn, 'furn').map(furnCard)
+      : [h('div', { class: 'empty' }, h('p', {}, '아직 가구가 없어요.'), h('button', { type: 'button', class: 'btn primary', onclick: nav.addFurniture }, '+ 가구 추가'))]));
+    furnPager.replaceChildren(pager(furn.length, page.furn, PAGE.furn, go('furn')));
   }
 
   function jobsBox(data: Job[] | null) {

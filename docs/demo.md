@@ -17,13 +17,13 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 2. **Furniture worker (one of):**
    - Colab: open `worker/worker.ipynb` from GitHub, T4 GPU, Run all. The last cell prints `worker started; handlers=['furniture3d', 'ping']` (`ROOM = False` by default). Keep the tab open.
    - Home laptop (if the WSL setup passed its first test): Ubuntu window → `~/rp-venv/bin/python ~/room-planner/worker/furniture_worker.py` → `pipeline: 512`, `worker started`. Room and furniture jobs then share the 6 GB GPU: avoid making a room while a furniture item is generating.
-3. **App**: open the URL, check the header sha = latest commit. [연결 테스트] (도구) → ping comes back "done".
+3. **App**: open the URL, check the header sha = latest commit. Top bar ⚙ → [연결 테스트] → ping comes back "done".
 4. **Camera**: charged, in-camera stitching ON, tripod at 1.4 m. USB mode "file transfer" for room import (never install the WinUSB driver on 2E1A:1005).
 5. **Prepared data** (fallback if live capture fails): meeting room 2 (3 spots, merged 3.60 x 4.25 m, glass door found), the U lounge merge (f2803d67), furniture: air purifier from a tripod 360 photo (42.5 x 25 x 65 cm vs real 45 x 24 x 63), meeting chair.
 6. No people in the photos (delete or re-shoot).
 
 ## Scenario (about 10 min)
-1. **Home "내 공간"** (first screen): the three steps (방 만들기 → 모양 확인 → 가구 놓기), "만드는 중" (jobs in progress and which worker they need), room cards with plan thumbnail, size, area, ceiling; my furniture.
+1. **Landing → home "내 공간"**: the landing page shows the three steps; [시작하기] → home: "만드는 중" (jobs in progress and which worker they need), **배치한 방** first (plan with furniture footprints → step 3), room cards (size, area, ceiling, date; sort), my furniture (tap = detail: rename, resize without a new model). Lists are paged.
 2. **New room (360)**: [+ 새 방 만들기] → method cards (360 camera recommended).
    1. Tripod in the room, one photo per spot (big / U rooms: 2 per rectangle).
    2. Plug the camera in; `scripts/import_360.py` finds the DCIM drive, groups the photos by time and uploads them.
@@ -33,7 +33,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
    1. Plan + 3D preview with the photo; drag a corner or type a wall length; undo; "직각으로 정리".
    2. **[문·창문 자동 찾기]**: doors/windows suggested from the 360 photo (dashed); wrong ones deleted by tapping the wall.
    3. **[지점 합치기]**: opens with the spots taken within 15 min of the open room (or its import group) ticked; untick any spot to leave it out. Several spots → one room (meeting room automatic: 4.30 x 3.60; U lounge: each rectangle shows its photo, move/turn by hand, save).
-   4. [다음: 가구 놓기 →].
+   4. Photo on the 3D preview is off by default ([사진 입히기], [크게 보기]). [다음: 가구 놓기 →].
 4. **Furniture** ([+ 새 가구] in the place step, or home [+ 가구 추가]):
    1. **[🌐 360 사진에서 고르기]**: the tripod 360 photo of the item (1.5-2 m away) → drag to look around → box the item roughly → rough size at once → [이 가구로].
    2. Colab: background removal → the outline is cleaned (cables dropped) and the size is measured again from it (tripod height) → TRELLIS.2 → GLB ≤ 2 MB, about 3-7 min.
@@ -43,8 +43,10 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
    2. Tap a furniture item → placed in the middle; drag (5 cm snap), rotate 15 / 90°, [방에서 치우기] (furniture stays in 내 가구).
    3. Collisions and aisles < 0.9 m in colour; save the layout.
    4. **[방 안에서 보기]**: stand at a capture point (photo exact), tap the floor to walk; the photo fades to plain walls away from the capture point; blue rings = capture points.
-   5. **[내보내기]**: room only / furniture only / room + layout as GLB (opens in Blender, Windows 3D Viewer); ⤓ = one furniture model.
-6. **Housekeeping**: home [선택] → tick rooms/furniture → [삭제] (tap twice). Deleting furniture is only here.
+   5. **[내보내기]**: room only / furniture only / room + layout as GLB (opens in Blender, Windows 3D Viewer); [⤓ 내려받기] = one furniture model.
+   6. [완성 보기 →] (saves first).
+6. **Step 3 완성 보기**: the finished layout without editing tools: 3D, room size, placed furniture grouped (e.g. chair x 8), warnings folded; [← 가구 배치 고치기].
+7. **Housekeeping**: home [선택] → tick rooms/furniture → [삭제] (tap twice). Deleting furniture is only here.
 
 ## AI Hub data fusion
 - **048 (indoor spaces 3D, office S06, 46 spaces, labels only):**
@@ -60,7 +62,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 - **Q2 room size:**
   - 360 tripod: 1.3-3.0 % mean wall error on the meeting room. The guided tablet capture gave 4.8-13.9 %.
   - Large open lounge: built-ins are read as walls (about 0.6x). A depth check (MoGe-2) cuts the main-room error from 35 % to 8 % (3 photos) and leaves the closed room unchanged.
-- **Furniture size from the tripod photo** (one item, 12/22): air purifier 42.5 x 25 x 65 cm vs 45 x 24 x 63 (-6 / +4 / +3 %).
+- **Furniture size from the tripod photo**: air purifier (12/22) 42.5 x 25 x 65 cm vs 45 x 24 x 63 (-6 / +4 / +3 %); 12/23 with the silhouette fit (angled items): meeting chair 57 x 63 x 91 vs about 50 x 60 x 90, meeting table 288 x 123 x 81 vs about 300 x 110 x 70 (height includes a water bottle on the table).
 
 ## Architecture (free tier only)
 - Web: Vite + TS + Three.js on GitHub Pages.

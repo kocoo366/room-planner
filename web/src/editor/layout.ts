@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { h } from '../shared/dom';
+import { h, pager } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
@@ -31,7 +31,14 @@ const catLabel = (c: string) => CATEGORIES.find((x) => x.id === c)?.label ?? c;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 const normDeg = (d: number) => ((Math.round(d) % 360) + 360) % 360;
 
-export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: { onAddFurniture?: () => void } = {}): { refresh: () => void; open: (id: string) => void } {
+export interface LayoutHooks {
+  onAddFurniture?: () => void;
+  /** step 3: finished view of this layout / back to editing (12/23 user) */
+  onDone?: (roomId: string, layoutId: string) => void;
+  onEdit?: (roomId: string, layoutId: string | null) => void;
+}
+
+export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: LayoutHooks = {}): { refresh: () => void; open: (id: string, layoutId?: string, viewOnly?: boolean) => void } {
   let rooms: RoomRow[] = [];
   let furniture: FurnitureRow[] = [];
   let layouts: LayoutRow[] = [];
@@ -61,20 +68,33 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       h('button', { type: 'button', 'data-x': 'room' }, '방만', h('small', {}, '바닥·벽·문 (GLB)')),
       h('button', { type: 'button', 'data-x': 'furn' }, '가구만', h('small', {}, '놓인 가구, 배치 그대로 (GLB)')),
       h('button', { type: 'button', 'data-x': 'all' }, '방 + 가구 배치', h('small', {}, '전체 한 파일 (GLB)')),
-      h('p', { class: 'hint' }, '가구 하나만: 오른쪽 목록의 ⤓. GLB는 블렌더, Windows 3D 뷰어 등에서 열려요.')));
+      h('p', { class: 'hint' }, '가구 하나만: 오른쪽 목록의 [내려받기]. GLB는 블렌더, Windows 3D 뷰어 등에서 열려요.')));
   const view = h('div', { class: 'layout3d' });
   const selBox = h('div', { class: 'height-box' });
   const warnBox = h('div', {});
   const catalog = h('div', { class: 'catalog' });
+  const catPager = h('div', {});
+  let catPage = 0;
+  const CAT_PAGE = 6;
   const addBtn = h('button', { type: 'button', class: 'btn small', onclick: () => hooks.onAddFurniture?.() }, '+ 새 가구');
   const facts = h('div', { class: 'room-facts' });
-  const panel = h('div', { class: 'room-panel' }, facts, warnBox,
-    h('div', { class: 'panel-head' }, h('h3', {}, '내 가구'), addBtn),
-    h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌리거나 방에서 치울 수 있어요. 가구 자체를 지우려면 첫 화면 [내 가구] → [선택].'),
-    catalog, toolsSlot ?? '');
+  // step 3 (finished view): what is in the room, no editing tools
+  let viewing = false;
+  const doneTitle = h('h2', { class: 'view-only done-title' });
+  const doneList = h('ul', { class: 'done-list view-only' });
+  const doneBtn = h('button', { type: 'button', class: 'btn primary next edit-only' }, '완성 보기 →');
+  const editBtn = h('button', { type: 'button', class: 'btn view-only' }, '← 가구 배치 고치기');
+  const panel = h('div', { class: 'room-panel' }, doneTitle, facts,
+    h('h3', { class: 'view-only' }, '놓인 가구'), doneList, warnBox,
+    h('div', { class: 'panel-head edit-only' }, h('h3', {}, '내 가구'), addBtn),
+    h('p', { class: 'hint edit-only' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌리거나 방에서 치울 수 있어요. 가구 이름·크기 고치기와 삭제는 첫 화면 [내 가구]에서.'),
+    h('div', { class: 'edit-only' }, catalog, catPager), toolsSlot ?? '');
+  selBox.classList.add('edit-only');
+  nameInput.classList.add('edit-only');
+  saveBtn.classList.add('edit-only');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, exportMenu),
+    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, editBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, exportMenu, doneBtn),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -110,6 +130,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   let down: { x: number; y: number; hit: boolean } | null = null;
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (drag) return; // second finger during a drag: ignore
+    if (viewing) { down = { x: e.clientX, y: e.clientY, hit: false }; return; } // view only: orbit / walk taps
     ray(e);
     const hits = raycaster.intersectObjects(placed.map((p) => p.group.getObjectByName('hit')!), false);
     const p = hits.length ? placed.find((q) => q.group.getObjectByName('hit') === hits[0].object) ?? null : null;
@@ -291,6 +312,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
             mat.needsUpdate = true;
           }
         });
+        // remember the GLB's own size: dims_m may be edited later (12/23) -> stretched per axis to the new box
+        const sz = new THREE.Box3().setFromObject(g.scene).getSize(new THREE.Vector3());
+        g.scene.userData.size = sz;
         return g.scene;
       }).catch(() => null));
     }
@@ -319,7 +343,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       if (!m || !placed.includes(p)) return;
       group.remove(ph);
       disposeGroup(ph);
-      group.add(m.clone(true));
+      const c = m.clone(true);
+      const sz = m.userData.size as THREE.Vector3 | undefined;
+      if (sz && sz.x > 0 && sz.y > 0 && sz.z > 0) c.scale.set(w / sz.x, ht / sz.y, d / sz.z);
+      group.add(c);
       render();
     });
     return p;
@@ -342,6 +369,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       const mine = warnings.filter((w) => w.a === p.key || w.b === p.key);
       const color = mine.some((w) => w.kind !== 'aisle') ? COLORS.bad : mine.length ? COLORS.aisle : p === selected ? COLORS.selected : COLORS.normal;
       (p.outline.material as THREE.LineBasicMaterial).color.setHex(p === selected && color === COLORS.normal ? COLORS.selected : color);
+      p.outline.visible = !viewing;
     }
     renderWarnings();
     saveBtn.disabled = !room || !dirty;
@@ -364,12 +392,14 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       warnBox.append(h('p', { class: 'ok-line' }, '✓ 겹침 없음, 통로 모두 0.9m 이상'));
       return;
     }
-    warnBox.append(h('ul', { class: 'warn-list' }, ...warnings.map((w) => {
+    const list = h('ul', { class: 'warn-list' }, ...warnings.map((w) => {
       const t = w.kind === 'outside' ? `${label(w.a)}: 방 밖으로 나감`
         : w.kind === 'overlap' ? `${label(w.a)} ↔ ${label(w.b)}: 겹침`
         : `${label(w.a)} ↔ ${label(w.b)}: 통로 ${w.gap!.toFixed(2)}m (${AISLE_MIN}m 이상 권장)`;
       return h('li', { class: w.kind === 'aisle' ? 'warn' : 'bad' }, t);
-    })));
+    }));
+    // finished view: the list folded (chairs tucked under a table count as overlaps, the result should lead)
+    warnBox.append(viewing ? h('details', { class: 'warn-fold' }, h('summary', {}, `확인할 것 ${warnings.length}개 (겹침·통로)`), list) : list);
   }
 
   // ---------- selection panel ----------
@@ -408,13 +438,16 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
 
   function renderCatalog() {
     catalog.replaceChildren();
+    catPager.replaceChildren();
     if (!furniture.length) {
       catalog.append(h('div', { class: 'empty' }, h('p', {}, '아직 만든 가구가 없어요.'), h('p', { class: 'hint' }, '가구 사진 1장으로 3D 가구를 만들 수 있어요.'), h('button', { type: 'button', class: 'btn primary', onclick: () => hooks.onAddFurniture?.() }, '+ 가구 추가')));
       return;
     }
-    for (const f of furniture) {
+    catPage = Math.min(catPage, Math.max(0, Math.ceil(furniture.length / CAT_PAGE) - 1));
+    catPager.replaceChildren(pager(furniture.length, catPage, CAT_PAGE, (p) => { catPage = p; renderCatalog(); }));
+    for (const f of furniture.slice(catPage * CAT_PAGE, (catPage + 1) * CAT_PAGE)) {
       const { w, d, h: ht } = f.dims_m;
-      const dl = h('button', { type: 'button', class: 'cat-dl', title: '이 가구 내려받기 (GLB)', 'aria-label': '가구 내려받기' }, '⤓');
+      const dl = h('button', { type: 'button', class: 'cat-dl', title: '이 가구의 3D 파일 내려받기 (GLB)' }, h('span', { 'aria-hidden': 'true' }, '⤓'), h('small', {}, '내려받기'));
       dl.onclick = (ev: Event) => {
         ev.stopPropagation();
         if (!f.glb_path) return;
@@ -482,6 +515,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     status.textContent = missing ? `가구 ${missing}개를 찾을 수 없어 뺐어요.` : '';
     renderSide();
     recheck();
+    renderDone();
   }
 
   function rebuildShell() {
@@ -583,8 +617,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }).catch(() => {});
     layouts = await listLayouts(r.id);
     layoutPick.replaceChildren(h('option', { value: '' }, '+ 새 배치'), ...layouts.map((l) => h('option', { value: l.id }, l.name ?? '배치')));
-    layoutPick.value = layouts[0]?.id ?? '';
-    loadLayout(layouts[0] ?? null);
+    const first = layouts.find((l) => l.id === wantLayout) ?? layouts[0] ?? null;
+    wantLayout = null;
+    layoutPick.value = first?.id ?? '';
+    loadLayout(first);
   }
 
   roomPick.onchange = () => loadRoom(rooms.find((r) => r.id === roomPick.value) ?? null).catch((e) => (status.textContent = e.message));
@@ -594,8 +630,16 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     saveBtn.disabled = !room;
   };
 
-  saveBtn.onclick = async () => {
+  saveBtn.onclick = () => { doSave(); };
+  doneBtn.onclick = async () => {
     if (!room) return;
+    if (!placed.length) { status.textContent = '가구를 하나 이상 놓은 뒤 완성 보기로 가요.'; return; }
+    if ((dirty || !layout) && !(await doSave())) return;
+    if (layout) hooks.onDone?.(room.id, layout.id);
+  };
+  editBtn.onclick = () => { if (room) hooks.onEdit?.(room.id, layout?.id ?? null); };
+  async function doSave(): Promise<boolean> {
+    if (!room) return false;
     saveBtn.disabled = true;
     const scene_: Scene = {
       version: 1,
@@ -616,13 +660,35 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       layoutPick.value = row.id;
       dirty = false;
       status.textContent = warnings.length ? `저장했습니다 (경고 ${warnings.length}개 있음)` : '저장했습니다 ✓';
+      renderDone();
+      return true;
     } catch (e) {
       status.textContent = (e as Error).message;
       saveBtn.disabled = false;
+      return false;
     }
-  };
+  }
+
+  /** Step 3 panel: layout name + placed furniture grouped by model. */
+  function renderDone() {
+    doneTitle.textContent = layout?.name ?? nameInput.value ?? '배치';
+    const counts = new Map<string, { f: FurnitureRow; n: number }>();
+    for (const p of placed) { const c = counts.get(p.f.id); if (c) c.n++; else counts.set(p.f.id, { f: p.f, n: 1 }); }
+    doneList.replaceChildren(...(counts.size ? [...counts.values()].map(({ f, n }) => h('li', {},
+      f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '' }) : h('span', { class: 'ph' }),
+      h('span', { class: 'grow' }, f.name || catLabel(f.category), h('br', {}), h('small', {}, `${Math.round(f.dims_m.w * 100)}×${Math.round(f.dims_m.d * 100)}×${Math.round(f.dims_m.h * 100)} cm`)),
+      h('b', {}, `${n}개`))) : [h('li', { class: 'hint' }, '놓인 가구가 없어요.')]));
+  }
+  function setViewing(on: boolean) {
+    viewing = on;
+    root.classList.toggle('viewing', on);
+    if (on) select(null);
+    renderDone();
+    recheck(); // warnings folded or not, footprint outlines hidden in the finished view
+  }
 
   let want: string | null = null;
+  let wantLayout: string | null = null;
   async function refresh() {
     if (dirty && (!want || want === room?.id)) { // keep unsaved work when coming back to the same room
       want = null;
@@ -655,5 +721,14 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   }
 
   renderSide();
-  return { refresh, open: (id: string) => { want = id; refresh(); } };
+  return {
+    refresh,
+    open: (id: string, layoutId?: string, viewOnly = false) => {
+      setViewing(viewOnly);
+      // layoutId: a saved layout picked on the home screen (unsaved work in this room is kept instead)
+      want = id;
+      wantLayout = layoutId ?? null;
+      refresh();
+    },
+  };
 }
