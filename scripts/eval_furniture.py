@@ -5,6 +5,7 @@ Data: C:/dev/aihub-data/35_q1_subset/{C20,C21}/<obj>/{VP01..VP05.jpg, label.json
 
   python scripts/eval_furniture.py check  <subset>             # camera convention check (visual hull), no GPU
   python scripts/eval_furniture.py generate <subset> <outdir>  # Colab T4: VP01 -> TRELLIS.2 -> <outdir>/<obj>.glb (resumable)
+  python scripts/eval_furniture.py generate <subset> <outdir> --local   # home laptop WSL2 (setup_wsl.sh), FURNITURE_PIPELINE=512
   python scripts/eval_furniture.py score  <subset> <outdir>    # align at VP01, IoU at VP02..05 -> <outdir>/q1.json, q1.md, sheets
 
 Camera convention (verified by `check`, see section 9): label v_images[] has
@@ -194,13 +195,14 @@ def align(V, F, cam, gt, size=WORK, yaws=range(0, 360, 15)):
 
 
 # ---------------------------------------------------------------- generate (Colab, TRELLIS.2)
-def generate(subset, outdir, hf_token=None):
+def generate(subset, outdir, hf_token=None, local=False):
     """VP01 render -> TRELLIS.2 (same settings as worker furniture3d) -> <outdir>/<obj>.glb, resumable."""
     import torch
     from PIL import Image
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'worker'))
     from pipelines import trellis_setup, furniture3d
-    pipe = trellis_setup.prepare(hf_token or os.environ.get('HF_TOKEN'))
+    pipe = trellis_setup.prepare(hf_token or os.environ.get('HF_TOKEN'), local=local)
+    print('pipeline:', furniture3d.PIPELINE_TYPE, flush=True)
     import o_voxel  # only importable after prepare() restores/builds the TRELLIS extensions
     furniture3d.setup(pipe)
     os.makedirs(outdir, exist_ok=True)
@@ -310,6 +312,9 @@ def score(subset, outdir, sheets=6):
         print(json.dumps(row), flush=True)
     json.dump(rows, open(os.path.join(outdir, 'q1.json'), 'w'), indent=1)
     md = report(rows)
+    types = sorted({g.get('pipeline_type') for g in gen.values() if g.get('pipeline_type')})
+    if types:
+        md = f"Pipeline: {', '.join(types)} (from gen.json)\n\n" + md
     if skipped:
         md += f"\nNot scored (VP01 camera missing in label.json): {len(skipped)} ({', '.join(skipped)}).\n"
     open(os.path.join(outdir, 'q1.md'), 'w', encoding='utf-8').write(md)
@@ -344,12 +349,19 @@ if __name__ == '__main__':
     ap.add_argument('cmd', choices=['check', 'generate', 'score'])
     ap.add_argument('subset')
     ap.add_argument('outdir', nargs='?')
+    ap.add_argument('--local', action='store_true',
+                    help='generate on the home laptop (WSL2, worker/setup_wsl.sh) instead of Colab; default pipeline 512')
     a = ap.parse_args()
+    if a.local:  # same defaults as worker/furniture_worker.py; must be set before pipelines are imported
+        home = os.path.expanduser('~')
+        os.environ.setdefault('TRELLIS_DIR', f'{home}/TRELLIS.2')
+        os.environ.setdefault('TRELLIS_MODEL_DIR', f'{home}/trellis2-4b')
+        os.environ.setdefault('FURNITURE_PIPELINE', '512')
     if a.cmd == 'check':
         check(a.subset)
         print('control (transposed R):')
         check(a.subset, n=2, flip=True)
     elif a.cmd == 'generate':
-        generate(a.subset, a.outdir)
+        generate(a.subset, a.outdir, local=a.local)
     else:
         score(a.subset, a.outdir)

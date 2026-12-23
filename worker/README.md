@@ -69,6 +69,12 @@ Claims only `furniture3d`. **Never together with the Colab furniture worker** (e
 4. Start: `~/rp-venv/bin/python ~/room-planner/worker/furniture_worker.py` -> `pipeline: 512`, `worker started; handlers=['furniture3d']`. `FURNITURE_PIPELINE=1024_cascade` overrides (does not fit 6 GB).
 5. Update: `git -C ~/room-planner pull`, restart.
 
+**Q1 eval at 512 on this laptop (12/23)** — eval.md Q1 was made with 1024_cascade on Colab; the service now runs 512, so Q1 is scored again at 512. Stop `furniture_worker.py` first (one TRELLIS on the 6 GB GPU at a time).
+1. Data (~15 MB, AI Hub 35 subset; never into the repo): copy `35_q1_subset.zip` from the office PC `C:\dev\aihub-data\` or Drive `MyDrive/room-planner/` to the laptop, e.g. `C:\Users\<you>\Downloads\`. In Ubuntu: `mkdir -p ~/q1 && unzip -q /mnt/c/Users/<you>/Downloads/35_q1_subset.zip -d ~/q1`
+2. Generate (35 objects, ~100 s each, about 1 h; resumable, re-run continues):
+   `cd ~/room-planner && git pull && ~/rp-venv/bin/python scripts/eval_furniture.py generate ~/q1/35_q1_subset ~/q1/out_512 --local 2>&1 | tee ~/q1/gen_512.log` -> first lines `pipeline: 512`, then `[1/35] ...`.
+3. Score (CPU, ~10-20 min): `~/rp-venv/bin/python scripts/eval_furniture.py score ~/q1/35_q1_subset ~/q1/out_512` -> `~/q1/out_512/q1.md` starts with `Pipeline: 512`. Copy `q1.md`, `q1.json`, `gen.json` and `sheets/` to Windows (`cp -r ~/q1/out_512 /mnt/c/Users/<you>/Downloads/`) for eval.md.
+
 ## 360 camera import (program B, PC)
 1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).
 2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
