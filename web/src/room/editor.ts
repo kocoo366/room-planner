@@ -74,18 +74,31 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
   const toggle3d = h('button', { type: 'button', class: 'btn ghost small' }, '3D 미리보기 닫기');
   // S1: room photo (pano) on walls/floor/ceiling
   let panoViews: PanoView[] | null = null;
-  let panoOn = true;
-  const panoBtn = h('button', { type: 'button', class: 'btn ghost small', style: 'display:none' }, '사진 끄기');
+  // 12/23: plain by default like the place step (one photo on a box smears furniture seen from outside)
+  let panoOn = false;
+  const panoBtn = h('button', { type: 'button', class: 'btn ghost small', style: 'display:none' }, '사진 입히기');
   panoBtn.onclick = () => {
     panoOn = !panoOn;
     panoBtn.textContent = panoOn ? '사진 끄기' : '사진 입히기';
     update3d();
   };
+  const bigBtn = h('button', { type: 'button', class: 'btn ghost small' }, '크게 보기');
+  const box3d = h('div', { class: 'box3d' }, h('div', { class: 'side-3d-bar' }, panoBtn, bigBtn, toggle3d), view3d);
   toggle3d.onclick = () => {
     const off = view3d.classList.toggle('off');
     toggle3d.textContent = off ? '3D 미리보기 열기' : '3D 미리보기 닫기';
+    if (off) box3d.classList.remove('big');
+    bigBtn.style.display = off ? 'none' : '';
     if (!off) requestAnimationFrame(render);
   };
+  bigBtn.onclick = () => {
+    const big = box3d.classList.toggle('big');
+    bigBtn.textContent = big ? '작게 보기' : '크게 보기';
+  };
+  // wall menu longer than the panel: a fade at the bottom says there is more (12/23 user)
+  const moreCheck = () => panel.classList.toggle('more', panel.scrollHeight - panel.scrollTop - panel.clientHeight > 4);
+  panel.addEventListener('scroll', moreCheck, { passive: true });
+  new ResizeObserver(moreCheck).observe(panel);
   // page itself never scrolls (touch areas would trap the swipe); only the side panel scrolls
   root.classList.add('room-root');
   root.append(
@@ -94,7 +107,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     banner,
     h('div', { class: 'room-edit' },
       h('div', { class: 'plan-box' }, svg),
-      h('div', { class: 'side' }, heightBox, panel, h('div', { class: 'side-3d-bar' }, panoBtn, toggle3d), view3d)),
+      h('div', { class: 'side' }, heightBox, panel, box3d)),
   );
 
   // ---------- 3D preview (render on demand: weak tablet GPU) ----------
@@ -258,13 +271,19 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
 
   // ---------- side panel ----------
   let lastSel = '';
+  let lastPanelKey = '';
   function renderPanel() {
+    // same selection re-rendered after an edit: keep the scroll position (12/23: the text jumped)
+    const key = sel ? `${sel.kind}${sel.i}` : '';
+    const keep = key === lastPanelKey ? panel.scrollTop : 0;
+    lastPanelKey = key;
+    requestAnimationFrame(() => { panel.scrollTop = keep; moreCheck(); });
     panel.replaceChildren();
     heightBox.replaceChildren();
     if (!room) return;
     heightBox.append(h('label', {}, '방 높이 (바닥→천장)'), numInput(room.ceiling_height, 0.01, (v) => edit((r) => (r.ceiling_height = v)), 1.8), ' m');
     if (!sel) {
-      panel.append(h('p', { class: 'hint big' }, '← 왼쪽 평면에서 벽(선이나 길이 숫자)을 누르면 여기에 벽 길이·문·창문 메뉴가 나와요. 흰 점(꼭짓점)은 끌어서 옮깁니다.'));
+      panel.append(h('p', { class: 'hint big' }, '평면에서 벽(선이나 길이 숫자)을 누르면 여기에 벽 길이·문·창문 메뉴가 나와요. 흰 점(꼭짓점)은 끌어서 옮깁니다.'));
       return;
     }
     if (sel.kind === 'vertex') {

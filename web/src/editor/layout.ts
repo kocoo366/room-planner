@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { h } from '../shared/dom';
+import { h, pager } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
@@ -31,7 +31,7 @@ const catLabel = (c: string) => CATEGORIES.find((x) => x.id === c)?.label ?? c;
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 const normDeg = (d: number) => ((Math.round(d) % 360) + 360) % 360;
 
-export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: { onAddFurniture?: () => void } = {}): { refresh: () => void; open: (id: string) => void } {
+export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: { onAddFurniture?: () => void } = {}): { refresh: () => void; open: (id: string, layoutId?: string) => void } {
   let rooms: RoomRow[] = [];
   let furniture: FurnitureRow[] = [];
   let layouts: LayoutRow[] = [];
@@ -61,17 +61,20 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       h('button', { type: 'button', 'data-x': 'room' }, '방만', h('small', {}, '바닥·벽·문 (GLB)')),
       h('button', { type: 'button', 'data-x': 'furn' }, '가구만', h('small', {}, '놓인 가구, 배치 그대로 (GLB)')),
       h('button', { type: 'button', 'data-x': 'all' }, '방 + 가구 배치', h('small', {}, '전체 한 파일 (GLB)')),
-      h('p', { class: 'hint' }, '가구 하나만: 오른쪽 목록의 ⤓. GLB는 블렌더, Windows 3D 뷰어 등에서 열려요.')));
+      h('p', { class: 'hint' }, '가구 하나만: 오른쪽 목록의 [내려받기]. GLB는 블렌더, Windows 3D 뷰어 등에서 열려요.')));
   const view = h('div', { class: 'layout3d' });
   const selBox = h('div', { class: 'height-box' });
   const warnBox = h('div', {});
   const catalog = h('div', { class: 'catalog' });
+  const catPager = h('div', {});
+  let catPage = 0;
+  const CAT_PAGE = 6;
   const addBtn = h('button', { type: 'button', class: 'btn small', onclick: () => hooks.onAddFurniture?.() }, '+ 새 가구');
   const facts = h('div', { class: 'room-facts' });
   const panel = h('div', { class: 'room-panel' }, facts, warnBox,
     h('div', { class: 'panel-head' }, h('h3', {}, '내 가구'), addBtn),
-    h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌리거나 방에서 치울 수 있어요. 가구 자체를 지우려면 첫 화면 [내 가구] → [선택].'),
-    catalog, toolsSlot ?? '');
+    h('p', { class: 'hint' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌리거나 방에서 치울 수 있어요. 가구 이름·크기 고치기와 삭제는 첫 화면 [내 가구]에서.'),
+    catalog, catPager, toolsSlot ?? '');
   root.classList.add('room-root');
   root.append(
     h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, exportMenu),
@@ -291,6 +294,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
             mat.needsUpdate = true;
           }
         });
+        // remember the GLB's own size: dims_m may be edited later (12/23) -> stretched per axis to the new box
+        const sz = new THREE.Box3().setFromObject(g.scene).getSize(new THREE.Vector3());
+        g.scene.userData.size = sz;
         return g.scene;
       }).catch(() => null));
     }
@@ -319,7 +325,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       if (!m || !placed.includes(p)) return;
       group.remove(ph);
       disposeGroup(ph);
-      group.add(m.clone(true));
+      const c = m.clone(true);
+      const sz = m.userData.size as THREE.Vector3 | undefined;
+      if (sz && sz.x > 0 && sz.y > 0 && sz.z > 0) c.scale.set(w / sz.x, ht / sz.y, d / sz.z);
+      group.add(c);
       render();
     });
     return p;
@@ -408,13 +417,16 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
 
   function renderCatalog() {
     catalog.replaceChildren();
+    catPager.replaceChildren();
     if (!furniture.length) {
       catalog.append(h('div', { class: 'empty' }, h('p', {}, '아직 만든 가구가 없어요.'), h('p', { class: 'hint' }, '가구 사진 1장으로 3D 가구를 만들 수 있어요.'), h('button', { type: 'button', class: 'btn primary', onclick: () => hooks.onAddFurniture?.() }, '+ 가구 추가')));
       return;
     }
-    for (const f of furniture) {
+    catPage = Math.min(catPage, Math.max(0, Math.ceil(furniture.length / CAT_PAGE) - 1));
+    catPager.replaceChildren(pager(furniture.length, catPage, CAT_PAGE, (p) => { catPage = p; renderCatalog(); }));
+    for (const f of furniture.slice(catPage * CAT_PAGE, (catPage + 1) * CAT_PAGE)) {
       const { w, d, h: ht } = f.dims_m;
-      const dl = h('button', { type: 'button', class: 'cat-dl', title: '이 가구 내려받기 (GLB)', 'aria-label': '가구 내려받기' }, '⤓');
+      const dl = h('button', { type: 'button', class: 'cat-dl', title: '이 가구의 3D 파일 내려받기 (GLB)' }, h('span', { 'aria-hidden': 'true' }, '⤓'), h('small', {}, '내려받기'));
       dl.onclick = (ev: Event) => {
         ev.stopPropagation();
         if (!f.glb_path) return;
@@ -583,8 +595,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }).catch(() => {});
     layouts = await listLayouts(r.id);
     layoutPick.replaceChildren(h('option', { value: '' }, '+ 새 배치'), ...layouts.map((l) => h('option', { value: l.id }, l.name ?? '배치')));
-    layoutPick.value = layouts[0]?.id ?? '';
-    loadLayout(layouts[0] ?? null);
+    const first = layouts.find((l) => l.id === wantLayout) ?? layouts[0] ?? null;
+    wantLayout = null;
+    layoutPick.value = first?.id ?? '';
+    loadLayout(first);
   }
 
   roomPick.onchange = () => loadRoom(rooms.find((r) => r.id === roomPick.value) ?? null).catch((e) => (status.textContent = e.message));
@@ -623,6 +637,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   };
 
   let want: string | null = null;
+  let wantLayout: string | null = null;
   async function refresh() {
     if (dirty && (!want || want === room?.id)) { // keep unsaved work when coming back to the same room
       want = null;
@@ -655,5 +670,13 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   }
 
   renderSide();
-  return { refresh, open: (id: string) => { want = id; refresh(); } };
+  return {
+    refresh,
+    open: (id: string, layoutId?: string) => {
+      // layoutId: a saved layout picked on the home screen (unsaved work in this room is kept instead)
+      want = id;
+      wantLayout = layoutId ?? null;
+      refresh();
+    },
+  };
 }
