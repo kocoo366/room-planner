@@ -24,6 +24,7 @@ TRIPOD_BOOST = 1.5
 GAIN_ITERS = 2
 DOWN_PX = 1536
 FLOOR_MARGIN = 0.10  # m around furniture footprints where the floor photo is not trusted  # tripod down faces from the full-resolution photo
+BEHIND = 0.6  # m: wall texels with furniture this close in front are treated as unseen (empty-room view)
 DISPLACE = 0.8  # m: walls are textured at the real surface up to this far behind the layout (blinds, recesses)  # tripod photos are sharper than video frames
 
 
@@ -200,29 +201,101 @@ def _paint(P, N, frames, depths, images, size, tol=OCC_TOL, bad=None):
     return out.reshape(h, w, 3), have.reshape(h, w)
 
 
-def _fill(img, mask):
-    """Small unseen gaps: inpainted from around; large unseen areas (under furniture): the surface's median
-    colour (inpainting them smeared furniture-coloured streaks)."""
+def _norm_blur(img, w, sigma):
+    """Gaussian blur of img counting only weight w (unseen texels take their colour from what is around)."""
+    a = cv2.GaussianBlur((img * w).astype(np.float32), (0, 0), sigma)
+    b = cv2.GaussianBlur(w.astype(np.float32), (0, 0), sigma)
+    return a / np.maximum(b, 1e-6), b
+
+
+def _exemplar(img, mask, log=None, name=''):
+    """A clean, repeatable piece of the surface: the seen window with the least edge energy whose brightness is
+    typical (not a shadow, not furniture). If the surface repeats (ceiling tiles, floor tiles), the piece is cut
+    to exactly one period in each direction so copies line up; otherwise it is mirrored when tiled."""
+    lum = img.mean(2)
+    lo, hi = np.percentile(lum[mask], [35, 90])
+    grad = np.abs(cv2.Sobel(lum, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(lum, cv2.CV_32F, 0, 1))
+    best = None
+    for S in (160, 120, 80, 48):
+        if S > min(img.shape[:2]):
+            continue
+        k = np.ones((S, S), np.float32) / (S * S)
+        cover = cv2.filter2D(mask.astype(np.float32), -1, k, borderType=cv2.BORDER_CONSTANT)
+        ml = cv2.filter2D(lum, -1, k)
+        ge = cv2.filter2D(grad * grad, -1, k)  # squared: one dark spot counts more than even texture
+        ok = (cover > 0.995) & (ml > lo) & (ml < hi)
+        ok[:S // 2, :] = ok[-S // 2:, :] = False
+        ok[:, :S // 2] = ok[:, -S // 2:] = False
+        if ok.sum() == 0:
+            continue
+        cy, cx = np.unravel_index(np.argmin(np.where(ok, ge, np.inf)), ok.shape)
+        best = img[cy - S // 2:cy - S // 2 + S, cx - S // 2:cx - S // 2 + S].astype(np.float32)
+        break
+    if best is None:
+        return None, False
+    # small marks inside the piece (a screw, a stain) would repeat on every copy: replace outliers by the
+    # piece's smoothed colour
+    med = cv2.medianBlur(np.clip(best, 0, 255).astype(np.uint8), 15).astype(np.float32)
+    dev = np.abs(best.mean(2) - med.mean(2))
+    best = np.where((dev > 10)[..., None], med, best)
+    # period: strongest autocorrelation peak 30..S/2 px (30 cm .. ) in each axis, if clearly periodic
+    g = best.mean(2) - best.mean()
+    F = np.fft.fft2(g)
+    ac = np.real(np.fft.ifft2(F * np.conj(F)))
+    ac /= max(ac[0, 0], 1e-6)
+    S = best.shape[0]
+    per = []
+    for prof in (ac[:, 0], ac[0, :]):
+        rng = np.arange(30, S // 2 + 1)
+        if len(rng) == 0:
+            per.append(None)
+            continue
+        k_ = rng[np.argmax(prof[rng])]
+        local_max = rng[0] < k_ < rng[-1] and prof[k_] >= prof[k_ - 1] and prof[k_] >= prof[k_ + 1]
+        per.append(int(k_) if local_max and prof[k_] > 0.4 else None)
+    if per[0] and per[1]:
+        if log:
+            log(f'  {name}: repeating pattern {per[1]} x {per[0]} cm')
+        return best[:per[0], :per[1]], True
+    return best, False
+
+
+def _fill(img, mask, log=None, name=''):
+    """Unseen texels: tile a clean piece of the same surface (walls are plain paint, floors and ceilings are
+    tiles), shaded to the brightness of the seen surface around it (window side brighter), feathered in.
+    Before 12/24 large gaps were one flat median colour, which looked like smears."""
     if mask.all():
         return img
     if not mask.any():
         img[:] = 180
         return img
-    # fill colour: the typical colour of the brighter half of what was seen (the plain wall / floor itself;
-    # the median pulled in shadows and furniture edges and looked like dirt)
-    seen = img[mask].astype(np.float32)
-    lum = seen.mean(1)
-    med = np.median(seen[lum >= np.percentile(lum, 50)], 0).astype(np.uint8)
-    far = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 3) > 6
-    small = cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
-    sm = cv2.resize(mask.astype(np.uint8), (small.shape[1], small.shape[0]), interpolation=cv2.INTER_NEAREST)
-    filled = cv2.inpaint(small, (1 - sm).astype(np.uint8), 5, cv2.INPAINT_TELEA)
-    big = cv2.resize(filled, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
-    img[~mask] = big[~mask]
-    if far.any():
-        soft = cv2.GaussianBlur(far.astype(np.float32), (0, 0), 10)[..., None]
-        img[:] = (img * (1 - soft) + med * soft).astype(np.uint8)
-    return img
+    f = img.astype(np.float32)
+    ex, periodic = _exemplar(f, mask, log, name)
+    if ex is None:  # nothing clean to copy: old fallback, brighter-half median
+        seen = f[mask]
+        lum = seen.mean(1)
+        img[~mask] = np.median(seen[lum >= np.percentile(lum, 50)], 0).astype(np.uint8)
+        return img
+    h, w = img.shape[:2]
+    if not periodic:  # mirror so copies meet without seams
+        ex = np.concatenate([ex, ex[:, ::-1]], 1)
+        ex = np.concatenate([ex, ex[::-1]], 0)
+    ty, tx = -(-h // ex.shape[0]), -(-w // ex.shape[1])
+    tile = np.tile(ex, (ty, tx, 1))[:h, :w]
+    # shading: low-frequency brightness of the seen surface, spread into the gaps
+    lum = f.mean(2)
+    sm = mask.astype(np.float32)
+    # dark furniture edges / shadows must not darken the fill: only the brighter seen texels set the shading
+    bright = sm * (lum >= np.percentile(lum[mask], 50))
+    shade, wgt = _norm_blur(lum, bright, 60)
+    shade_far, _ = _norm_blur(lum, bright, 200)
+    shade = np.where(wgt > 0.05, shade, shade_far)
+    tile = tile * (shade / max(ex.mean(), 1e-6))[..., None]
+    soft = cv2.GaussianBlur(sm, (0, 0), 5)
+    soft = np.where(mask, np.maximum(soft, 0.0), 0.0)[..., None]  # seen texels stay mostly as photographed
+    soft = np.where(mask[..., None], np.clip(soft * 2, 0, 1), 0)
+    out = f * soft + tile * (1 - soft)
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def _ear_clip(poly):
@@ -278,6 +351,10 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
     import open3d.core as o3c
     scene_rc = o3d.t.geometry.RaycastingScene()
     scene_rc.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
+    behind = None
+    if contents is not None and len(contents.faces):
+        behind = o3d.t.geometry.RaycastingScene()
+        behind.add_triangles(o3c.Tensor(np.asarray(contents.vertices, np.float32)), o3c.Tensor(np.asarray(contents.faces, np.uint32)))
     cache = {}
 
     def images(name):
@@ -322,7 +399,15 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
         tol = 0.08 + (abs(off) if off is not None else 0.2)
         P = _displace(P, N, scene_rc)
         img, mask = _paint(P, N, frames, depths, images, size, 0.08)
-        img = _fill(img, mask)
+        seen_pct = mask.mean() * 100
+        if behind is not None:
+            # wall right behind existing furniture: the photos there show the furniture, not the wall
+            # (empty-room view showed desk-shaped smears on the lower walls) -> filled like an unseen wall
+            Q = P.reshape(-1, 3)
+            rays = np.concatenate([Q + N * 0.02, np.tile(N, (len(Q), 1))], 1).astype(np.float32)
+            t = behind.cast_rays(o3c.Tensor(rays))['t_hit'].numpy()
+            mask &= ~(t < BEHIND).reshape(mask.shape)
+        img = _fill(img, mask, log, f'wall {i}')
         A = np.array([a[0], floor, a[1]])
         B = np.array([b[0], floor, b[1]])
         V = np.array([A, B, B + [0, H, 0], A + [0, H, 0]])
@@ -332,7 +417,7 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
         if np.dot(np.cross(V[1] - V[0], V[2] - V[0]), N) < 0:
             F = F[:, ::-1]
         tex_mesh(f'structure_wall{i}', V, F, UV, img)
-        log(f'  wall {i}: {Lw:.2f} m, {mask.mean() * 100:.0f} % seen')
+        log(f'  wall {i}: {Lw:.2f} m, {seen_pct:.0f} % seen, {mask.mean() * 100:.0f} % kept (rest behind furniture / filled)')
     # floor + ceiling
     x0, z0 = L.min(0)
     x1, z1 = L.max(0)
@@ -351,12 +436,17 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
                 dd, _ = cKDTree(low[:, [0, 2]]).query(P.reshape(-1, 3)[:, [0, 2]], distance_upper_bound=FLOOR_MARGIN)
                 bad = np.isfinite(dd)  # floor right next to furniture: contact shadows / edges (dark outlines)
         img, mask = _paint(P, N, frames, depths, images, size, 0.08, bad)
-        img = _fill(img, mask)
+        seen_pct = mask.mean() * 100
+        if mask.any():
+            # dark leftovers on a light floor / ceiling (chair legs, cables, shadows the mesh did not catch)
+            lum = img.mean(2)
+            mask &= ~(lum < 0.8 * np.median(lum[mask]))
+        img = _fill(img, mask, log, name[10:])
         V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
         UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]
         F = T.copy()
         if np.dot(np.cross(V[F[0, 1]] - V[F[0, 0]], V[F[0, 2]] - V[F[0, 0]]), N) < 0:
             F = F[:, ::-1]
         tex_mesh(name, V, F, UV, img[::-1] if False else img)
-        log(f'  {name[10:]}: {mask.mean() * 100:.0f} % seen')
+        log(f'  {name[10:]}: {seen_pct:.0f} % seen, {mask.mean() * 100:.0f} % kept')
     return out
