@@ -99,3 +99,11 @@ Only job types with a handler are claimed; others wait (e.g. furniture3d while `
 - furniture3d: `outputs/<job>/model.glb`, `thumb.png` + `furniture` row.
 - room_layout (`capture` frames | pano; 360 camera: `capture=pano` + `tripod_height_m`): `outputs/<job>/room.json`, `pano.jpg` (<=1 MB), `layout.jpg` (debug: detected corners) + `rooms` row. `scale.confidence` low (cues disagree or `layout_consistent` false) -> app asks one wall length.
 - Local check of a captured room vs tape: `python scripts/eval_room.py captures/<room>` (HorizonNet clone at C:/dev/_ext/HorizonNet).
+
+## Video reconstruction (branch `recon`, P1, off by default)
+On the home laptop (PowerShell), once: `git -C C:\dev\room-planner fetch` then `git -C C:\dev\room-planner checkout recon`
+(recon = main + the recon files), then `powershell -ExecutionPolicy Bypass -File C:\dev\room-planner\worker\setup_recon.ps1`
+(COLMAP 4.2.1 CUDA + FFmpeg 9.1 LGPL into C:\dev\_ext; the COLMAP line must not say "without GPU support").
+Run: `$env:RECON_ENABLED="1"; C:\dev\room-planner\.venv\Scripts\python.exe C:\dev\room-planner\scripts\recon_360_video.py --tag <name> --video <ERP.mp4> --spots <tripod photos...>`
+Results stay in C:\dev\rp-data\recon\<name>\ (result.json: frames/spots registered, scale, ceiling, spot turns). Nothing is uploaded.
+Without RECON_ENABLED=1 the script refuses to run; the room/furniture workers never use it. RECON_GPU=0 forces CPU.

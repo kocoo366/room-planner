@@ -4,7 +4,9 @@
       --spots C:/dev/insta360/IMG_..._020.jpg ... [--rooms <room_id per spot>]
 
 Results stay in RP_RECON_DIR/<tag>/ (default C:/dev/rp-data/recon); each step resumes from what exists.
-Behind RECON_ENABLED (docs/room-planner-3dgs-sfm-guide.md); the demo path does not use it.
+Behind RECON_ENABLED=1 (docs/room-planner-3dgs-sfm-guide.md); the demo path does not use it.
+Tools: worker/setup_recon.ps1 puts COLMAP (CUDA build) + FFmpeg (LGPL) in C:/dev/_ext. GPU is used when the
+COLMAP build has CUDA (RECON_GPU=0 forces CPU).
 """
 import argparse
 import json
@@ -28,6 +30,8 @@ def main():
     ap.add_argument('--face', type=int, default=768)
     ap.add_argument('--tripod', type=float, default=float(os.environ.get('TRIPOD_HEIGHT_M', 1.4)))
     a = ap.parse_args()
+    if os.environ.get('RECON_ENABLED', '0') != '1':
+        sys.exit('RECON_ENABLED is not 1: video reconstruction is switched off (PowerShell: $env:RECON_ENABLED="1")')
 
     ffmpeg = os.environ.get('FFMPEG_EXE', f'{EXT}/ffmpeg/bin/ffmpeg.exe')
     colmap = os.environ.get('COLMAP_EXE', f'{EXT}/colmap/bin/colmap.exe')
@@ -35,6 +39,12 @@ def main():
     os.makedirs(work, exist_ok=True)
     log = open(os.path.join(work, 'recon.log'), 'a', encoding='utf-8')
     t0 = time.time()
+    for exe in (ffmpeg, colmap):
+        if not os.path.exists(exe):
+            sys.exit(f'missing {exe}: run worker/setup_recon.ps1 (or set FFMPEG_EXE / COLMAP_EXE)')
+    gpu = os.environ.get('RECON_GPU', 'auto')
+    gpu = sfm.has_cuda(colmap) if gpu == 'auto' else gpu == '1'
+    print(f'COLMAP GPU: {gpu}', flush=True)
 
     frames_dir = os.path.join(work, 'frames')
     video = sfm.extract_frames(ffmpeg, a.video, frames_dir, a.fps, 3072, log)
@@ -46,7 +56,7 @@ def main():
     print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
 
     vids = [os.path.splitext(n)[0] for n in video]
-    rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log)
+    rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log, gpu=gpu)
     images = sfm.read_images(rec['model_txt'])
     poses = sfm.frame_poses(images)
     reg_v = sum(1 for v in vids if v in poses)

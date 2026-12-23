@@ -97,11 +97,22 @@ def pairs(video: list[str], spots: list[str], window: int, loop_step: int, spot_
     return out
 
 
-def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list[str], log, threads: int = -1) -> dict:
+def has_cuda(colmap: str) -> bool:
+    """COLMAP's help header says e.g. 'COLMAP 4.2.1 (... without GPU support ...)' for the nocuda build."""
+    try:
+        p = subprocess.run([colmap, 'help'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
+        head = (p.stdout + p.stderr).strip().splitlines()[0]
+        return head.startswith('COLMAP') and 'without' not in head
+    except Exception:
+        return False
+
+
+def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list[str], log, threads: int = -1,
+                gpu: bool = False) -> dict:
     img = os.path.join(work, 'images')
     db = os.path.join(work, 'database.db')
     sparse = os.path.join(work, 'sparse')
-    times = {}
+    times = {'gpu': gpu}
     if not os.path.exists(os.path.join(sparse, 'done')):
         if os.path.exists(db):
             os.remove(db)
@@ -111,7 +122,7 @@ def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list
         times['features'] = run([colmap, 'feature_extractor', '--database_path', db, '--image_path', img,
                                  '--ImageReader.camera_model', 'PINHOLE', '--ImageReader.single_camera_per_folder', '1',
                                  '--ImageReader.camera_params', f'{f},{f},{f},{f}',
-                                 '--SiftExtraction.max_num_features', '4096', '--FeatureExtraction.use_gpu', '0',
+                                 '--SiftExtraction.max_num_features', '4096', '--FeatureExtraction.use_gpu', str(int(gpu)),
                                  '--FeatureExtraction.num_threads', str(threads)], log)
         times['rig'] = run([colmap, 'rig_configurator', '--database_path', db,
                             '--rig_config_path', os.path.join(work, 'rig.json')], log)
@@ -121,7 +132,7 @@ def reconstruct(colmap: str, work: str, size: int, video: list[str], spots: list
         times['pairs'] = len(pr)
         times['matching'] = run([colmap, 'matches_importer', '--database_path', db,
                                  '--match_list_path', os.path.join(work, 'pairs.txt'), '--match_type', 'pairs',
-                                 '--FeatureMatching.use_gpu', '0', '--FeatureMatching.num_threads', str(threads)], log)
+                                 '--FeatureMatching.use_gpu', str(int(gpu)), '--FeatureMatching.num_threads', str(threads)], log)
         os.makedirs(sparse, exist_ok=True)
         times['mapper'] = run([colmap, 'mapper', '--database_path', db, '--image_path', img, '--output_path', sparse,
                                '--Mapper.ba_refine_focal_length', '0', '--Mapper.ba_refine_principal_point', '0',

@@ -20,14 +20,22 @@ def _wrap(a):
 def fetch_rooms(ids: list[str]) -> dict:
     if not ids:
         return {}
+    root = os.path.join(os.path.dirname(__file__), '..', '..', '..')
     env = {}
-    p = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'web', '.env')
-    for line in open(p, encoding='utf-8'):
-        if '=' in line and not line.startswith('#'):
-            k, v = line.strip().split('=', 1)
-            env[k] = v.strip('"\'')
+    # web/.env (dev PC) or worker/.env (laptop worker); values are only passed to the client, never printed
+    for p in (os.path.join(root, 'web', '.env'), os.path.join(root, 'worker', '.env')):
+        if os.path.exists(p):
+            for line in open(p, encoding='utf-8'):
+                if '=' in line and not line.startswith('#'):
+                    k, v = line.strip().split('=', 1)
+                    env.setdefault(k, v.strip('"\''))
+    url = env.get('VITE_SUPABASE_URL') or env.get('SUPABASE_URL')
+    key = env.get('VITE_SUPABASE_ANON_KEY') or env.get('SUPABASE_SERVICE_KEY')
+    if not (url and key):
+        print('no Supabase settings (web/.env or worker/.env): --rooms comparison skipped')
+        return {}
     from supabase import create_client
-    sb = create_client(env['VITE_SUPABASE_URL'], env['VITE_SUPABASE_ANON_KEY'])
+    sb = create_client(url, key)
     rows = sb.table('rooms').select('id,name,room').in_('id', ids).execute().data
     return {r['id']: r['room'] for r in rows}
 
