@@ -216,7 +216,9 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None) ->
 
     # contents: faces inside the footprint, off the planes
     fi, fj = cell(c[:, 0], c[:, 2])
-    inside = inside_box & occ[fi, fj]
+    # strictly inside the grid: cell() clamps, which counted faces beyond the outer walls as inside
+    in_grid = (c[:, 0] >= x0) & (c[:, 0] < x0 + nx * CELL) & (c[:, 2] >= z0) & (c[:, 2] < z0 + nz * CELL)
+    inside = in_grid & occ[fi, fj]
     near_plane = (c[:, 1] < floor + 0.06) | (c[:, 1] > ceil - 0.08)
     for axis, x, sgn, area, cover in walls:
         if layout_poly is None:
@@ -224,6 +226,8 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None) ->
     # also faces hugging the footprint boundary (wall surface noise)
     dist_in = ndimage.distance_transform_edt(occ) * CELL
     near_plane |= dist_in[fi, fj] < 0.12
+    near_plane |= (dist_in[fi, fj] < 0.25) & (np.abs(n[:, 1]) < 0.3)  # wall-parallel noise close to a wall
+    near_plane |= c[:, 1] > min(floor + 2.1, ceil - 0.5)  # office furniture stays below ~2.1 m
     keepf = inside & ~near_plane
     # floor cells under existing furniture: the TSDF floor there is the furniture's underside / shadow
     under = np.zeros((nx, nz), bool)
@@ -291,7 +295,20 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None) ->
     if contents is not None:
         # drop small floating bits
         parts = contents.split(only_watertight=False)
-        parts = [p for p in parts if p.area > 0.02]
+        def furniture_like(p):
+            if p.area <= 0.02:
+                return False
+            a_, n_ = p.area_faces, p.face_normals
+            up = a_[n_[:, 1] > 0.8].sum() / max(a_.sum(), 1e-9)
+            tall = p.bounds[1, 1] >= min(floor + 2.1, ceil - 0.5) - 0.1 and p.bounds[0, 1] < floor + 0.3
+            # floor-to-top sheets with no tops = window reflections / wall pieces, not furniture (12/23 CEO office)
+            return not (tall and up < 0.12 and p.area > 2.0)
+        for p in sorted(parts, key=lambda p: -p.area)[:6]:
+            log(f'  part {p.area:.1f} m2 x {p.bounds[0,0]:.2f}..{p.bounds[1,0]:.2f} y {p.bounds[0,1]:.2f}..{p.bounds[1,1]:.2f} z {p.bounds[0,2]:.2f}..{p.bounds[1,2]:.2f} keep {furniture_like(p)}')
+        dropped = [round(float(p.area), 1) for p in parts if p.area > 2.0 and not furniture_like(p)]
+        if dropped:
+            log(f'split: dropped tall sheet-like parts (m2): {dropped}')
+        parts = [p for p in parts if furniture_like(p)]
         contents = trimesh.util.concatenate(parts) if parts else None
     scene = trimesh.Scene()
     scene.add_geometry(structure, node_name='structure', geom_name='structure')
