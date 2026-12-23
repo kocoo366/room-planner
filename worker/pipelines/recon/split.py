@@ -296,20 +296,51 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None, ph
     if contents is not None:
         # drop small floating bits
         parts = contents.split(only_watertight=False)
-        def furniture_like(p):
-            if p.area <= 0.02:
-                return False
+        def sheet_like(p):
             a_, n_ = p.area_faces, p.face_normals
             up = a_[n_[:, 1] > 0.8].sum() / max(a_.sum(), 1e-9)
             tall = p.bounds[1, 1] >= min(floor + 2.1, ceil - 0.5) - 0.1 and p.bounds[0, 1] < floor + 0.3
-            # floor-to-top sheets with no tops = window reflections / wall pieces, not furniture (12/23 CEO office)
-            return not (tall and up < 0.12 and p.area > 2.0)
-        for p in sorted(parts, key=lambda p: -p.area)[:6]:
-            log(f'  part {p.area:.1f} m2 x {p.bounds[0,0]:.2f}..{p.bounds[1,0]:.2f} y {p.bounds[0,1]:.2f}..{p.bounds[1,1]:.2f} z {p.bounds[0,2]:.2f}..{p.bounds[1,2]:.2f} keep {furniture_like(p)}')
-        dropped = [round(float(p.area), 1) for p in parts if p.area > 2.0 and not furniture_like(p)]
+            # floor-to-top sheets with few tops = window reflections / wall pieces (12/23 CEO office)
+            return tall and up < 0.12 and p.area > 2.0
+
+        def trim_sheet(p):
+            """A tall sheet that still has real tops (fridge, desk, plants merged with a badly placed window behind
+            them, 12/23 CEO office): keep what lies below its top surfaces, drop the sheet above. No tops -> drop."""
+            a_, n_, c_ = p.area_faces, p.face_normals, p.triangles_center
+            tops = n_[:, 1] > 0.8
+            if a_[tops].sum() < 0.2:
+                return []
+            ys = c_[tops, 1]
+            o = np.argsort(ys)
+            cum = np.cumsum(a_[tops][o])
+            top_y = ys[o][np.searchsorted(cum, 0.9 * cum[-1])]
+            keep = c_[:, 1] < top_y + 0.1
+            if not keep.any():
+                return []
+            sub = p.submesh([np.nonzero(keep)[0]], append=True).split(only_watertight=False)
+            return [q for q in sub if q.area > 0.02 and not sheet_like(q)]
+
+        big = sorted(parts, key=lambda p: -p.area)
+        for p in big[:6]:
+            log(f'  part {p.area:.1f} m2 x {p.bounds[0,0]:.2f}..{p.bounds[1,0]:.2f} y {p.bounds[0,1]:.2f}..{p.bounds[1,1]:.2f} z {p.bounds[0,2]:.2f}..{p.bounds[1,2]:.2f} sheet {sheet_like(p)}')
+        kept, dropped, trimmed = [], [], []
+        for p in parts:
+            if p.area <= 0.02:
+                continue
+            if not sheet_like(p):
+                kept.append(p)
+                continue
+            t_ = trim_sheet(p)
+            (trimmed if t_ else dropped).append(round(float(p.area), 1))
+            kept += t_
+            import os as _os
+            if _os.environ.get('SPLIT_DUMP'):
+                p.export(_os.path.join(_os.environ['SPLIT_DUMP'], f'sheet_{len(dropped) + len(trimmed)}.ply'))
         if dropped:
             log(f'split: dropped tall sheet-like parts (m2): {dropped}')
-        parts = [p for p in parts if furniture_like(p)]
+        if trimmed:
+            log(f'split: sheet-like parts with furniture tops, kept below the tops (m2): {trimmed}')
+        parts = kept
         contents = trimesh.util.concatenate(parts) if parts else None
     scene = trimesh.Scene()
     textured = None
