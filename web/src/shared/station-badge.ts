@@ -13,7 +13,9 @@ function minutesLeft(s: Station): number | null {
 
 export function mountStationBadge(root: HTMLDetailsElement) {
   const dot = h('span', { class: 'st-dot' });
-  const label = h('span', { class: 'st-label' }, '노트북');
+  const who = h('span', { class: 'st-who' }, '노트북');
+  const state = h('span', { class: 'st-state' });
+  const label = h('span', { class: 'st-label' }, who, state);
   const summary = h('summary', { class: 'st-pill', title: '집 노트북 작업 상태' }, dot, label);
   const list = h('div', { class: 'menu-list station-list' });
   root.replaceChildren(summary, list);
@@ -24,7 +26,7 @@ export function mountStationBadge(root: HTMLDetailsElement) {
     const busy = isBusy(current);
     root.classList.toggle('busy', busy);
     const left = current && busy ? minutesLeft(current) : null;
-    label.textContent = busy ? `노트북 작업 중${left ? ` · ${left}분` : ''}` : '노트북';
+    state.textContent = busy ? ` 작업 중${left ? ` · ${left}분` : ''}` : '';
     summary.title = busy ? `긴 작업 중: ${current?.reason ?? ''}` : '노트북: 새 작업을 받을 수 있어요';
     const status = busy
       ? h('p', { class: 'st-status' }, h('b', {}, '긴 작업 중'), ` · ${current?.reason || '작업'}`,

@@ -513,4 +513,4 @@ button.card.furn:active { transform: scale(0.98); }
 .station-list { width: 290px; }
 .st-status { margin: var(--sp-1) var(--sp-2) var(--sp-2); font-size: 14px; line-height: 1.45; }
 .st-status small { display: block; color: var(--label-2); font-size: 12px; }
-@media (max-width: 600px) { #station:not(.busy) .st-label { display: none; } .st-pill { padding: 0 var(--sp-2); } }
+@media (max-width: 600px) { #station:not(.busy) .st-label, #station.busy .st-who, #info { display: none; } .st-pill { padding: 0 var(--sp-2); } }

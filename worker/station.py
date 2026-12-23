@@ -1,4 +1,4 @@
-"""Laptop busy flag (supabase/004_station.sql): read by the job loop, written by scripts/station.py and the web.
+"""Laptop busy flag (supabase/004_station.sql): read by the job loop, written by scripts/laptop_busy.py and the web.
 
 paused counts only while `until` is in the future, so a crashed long job can't block the workers forever.
 A missing table (SQL not run yet) means "not paused" with one warning, so this code is safe to deploy first.

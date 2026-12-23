@@ -59,7 +59,11 @@ The first door/window search downloads Grounding DINO tiny (about 0.7 GB, Apache
 
 ## Home laptop: one GPU for everything (rules, 12/23)
 The home laptop (RTX 2060 6 GB) runs the room worker (Windows), the furniture worker (WSL) and the manual long jobs (video SfM, room mesh, 3DGS). They share 6 GB of VRAM.
-1. **Before a long job** (SfM, room mesh, 3DGS): stop the furniture worker (Ctrl+C in the Ubuntu window). If furniture must be made meanwhile, start the Colab worker instead. Never run two furniture workers at once (each requeues the other's running jobs). The room worker can stay on (short jobs).
+1. **Before a long job** (SfM, room mesh, 3DGS): put it behind the busy flag, from the repo folder:
+   `.venv\Scripts\python.exe scripts\laptop_busy.py run --reason "영상 SfM" -- <the long command ...>`
+   It waits for running jobs to finish, pauses both laptop workers (jobs wait in the queue), runs the command and frees them afterwards (also on error / Ctrl+C; a closed window frees them within 15 min). The web top bar shows "노트북 작업 중" and has the same switch (30 min .. 4 h, or free now) for jobs started by hand (e.g. the OOOSplat app). Other commands: `laptop_busy.py status | busy --minutes 60 --reason ... | clear`.
+   Needs supabase/004_station.sql (run 12/23) and workers from this version or later; older workers ignore the flag -> stop the furniture worker by hand (Ctrl+C in the Ubuntu window).
+   If furniture must be made meanwhile, start the Colab worker (it ignores the flag). Never run two furniture workers at once (each requeues the other's running jobs).
 2. **No long jobs right before a demo.**
 3. **Disk:** check C: has >= 10 GB free before a long job (the lounge 3DGS stopped once on a full disk). Delete intermediate files (frames, depth maps) when the job is done.
 4. After the long job: start the furniture worker again (and stop Colab if it was used).

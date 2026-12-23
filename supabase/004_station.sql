@@ -1,7 +1,7 @@
 -- Room Planner (12/23): home laptop busy flag. Run once in Supabase Dashboard > SQL Editor, after 001-003.
 -- One row per worker machine ('laptop'). While paused (and until is in the future) the laptop workers
 -- (local_worker, furniture_worker) claim no new jobs: jobs stay 'pending' and run after the pause.
--- Set by scripts/station.py (long jobs: video SfM, room mesh, 3DGS) or by the web top bar toggle.
+-- Set by scripts/laptop_busy.py (long jobs: video SfM, room mesh, 3DGS) or by the web top bar toggle.
 -- The Colab worker ignores it (it is the stand-in while the laptop is busy).
 
 create table if not exists public.station (

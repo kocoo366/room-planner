@@ -3,10 +3,10 @@
 While the flag is on, the laptop room + furniture workers take no new jobs (they wait in the queue);
 the web top bar shows "노트북 작업 중". The flag runs out by itself at `until`.
 
-  python scripts/station.py status
-  python scripts/station.py busy --minutes 60 --reason "3DGS 학습"
-  python scripts/station.py clear
-  python scripts/station.py run --reason "영상 SfM" -- <command ...>
+  python scripts/laptop_busy.py status
+  python scripts/laptop_busy.py busy --minutes 60 --reason "3DGS 학습"
+  python scripts/laptop_busy.py clear
+  python scripts/laptop_busy.py run --reason "영상 SfM" -- <command ...>
       sets the flag, waits for running jobs to finish (max 10 min), runs the command, clears the flag
       afterwards (also on error / Ctrl+C). While it runs, the flag is renewed every 5 min (until = now + 15 min),
       so a killed window frees the workers within 15 min.
@@ -48,7 +48,7 @@ def show(sb, sid):
     if row is None:
         print(f'no station row {sid!r} (run supabase/004_station.sql)')
     elif station.effective(row):
-        print(f"BUSY: {row.get('reason') or '-'} (by {row.get('set_by') or '-'}, until {row.get('until')})")
+        print(f"BUSY: {row.get('reason') or '-'} (by {row.get('set_by') or '-'}, until {row.get('until')})", flush=True)
     else:
         print('free (workers take jobs)')
 
@@ -124,7 +124,7 @@ def main():
                 station.clear(sb, sid)
                 print('busy flag cleared')
             except Exception as e:
-                print(f'could not clear the busy flag ({e}); it runs out within 15 min or: station.py clear')
+                print(f'could not clear the busy flag ({e}); it runs out within 15 min or: laptop_busy.py clear')
         sys.exit(code)
 
 
