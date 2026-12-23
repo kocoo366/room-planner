@@ -9,6 +9,7 @@ import { mountLayoutEditor } from './editor/layout';
 import { mountHome } from './shared/home';
 import { mountLanding } from './shared/landing';
 import { listRooms } from './api/rooms';
+import { mountStationBadge } from './shared/station-badge';
 
 const info = document.getElementById('info')!;
 info.textContent = `v${__APP_VERSION__} · three r${THREE.REVISION}`;
@@ -50,6 +51,8 @@ mountSensorCheck(document.getElementById('sensor')!);
 mountLanding(document.getElementById('start')!, { start: () => go('#home'), newRoom: () => go('#new') });
 // tools (ping / sensor) = for any screen -> top bar menu (12/23 user), closes on an outside tap
 const toolsMenu = document.getElementById('tools') as HTMLDetailsElement;
+// laptop busy flag (12/23): long GPU jobs pause the laptop workers; jobs wait in the queue
+mountStationBadge(document.getElementById('station') as HTMLDetailsElement);
 document.addEventListener('click', (e) => { if (toolsMenu.open && !toolsMenu.contains(e.target as Node)) toolsMenu.open = false; });
 const layoutEditor = mountLayoutEditor(document.getElementById('view')!, undefined, {
   onAddFurniture: () => go(`#furniture/${lastRoom ?? ''}`),

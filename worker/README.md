@@ -57,6 +57,17 @@ cd C:\dev\room-planner; git pull
 ```
 The first door/window search downloads Grounding DINO tiny (about 0.7 GB, Apache-2.0). New 360 rooms get door/window suggestions automatically (`OPENINGS=0` in `worker/.env` turns that off); older rooms: [문·창문 자동 찾기] in the 모양 확인 step. An old worker still running gives "need >= 6 up-row photos" on those jobs: update it, failed jobs are retried once on start.
 
+## Home laptop: one GPU for everything (rules, 12/23)
+The home laptop (RTX 2060 6 GB) runs the room worker (Windows), the furniture worker (WSL) and the manual long jobs (video SfM, room mesh, 3DGS). They share 6 GB of VRAM.
+1. **Before a long job** (SfM, room mesh, 3DGS): put it behind the busy flag, from the repo folder:
+   `.venv\Scripts\python.exe scripts\laptop_busy.py run --reason "영상 SfM" -- <the long command ...>`
+   It waits for running jobs to finish, pauses both laptop workers (jobs wait in the queue), runs the command and frees them afterwards (also on error / Ctrl+C; a closed window frees them within 15 min). The web top bar shows "노트북 작업 중" and has the same switch (30 min .. 4 h, or free now) for jobs started by hand (e.g. the OOOSplat app). Other commands: `laptop_busy.py status | busy --minutes 60 --reason ... | clear`.
+   Needs supabase/004_station.sql (run 12/23) and workers from this version or later; older workers ignore the flag -> stop the furniture worker by hand (Ctrl+C in the Ubuntu window).
+   If furniture must be made meanwhile, start the Colab worker (it ignores the flag). Never run two furniture workers at once (each requeues the other's running jobs).
+2. **No long jobs right before a demo.**
+3. **Disk:** check C: has >= 10 GB free before a long job (the lounge 3DGS stopped once on a full disk). Delete intermediate files (frames, depth maps) when the job is done.
+4. After the long job: start the furniture worker again (and stop Colab if it was used).
+
 ## Home laptop furniture worker (WSL2 Ubuntu, TRELLIS 512, since 12/22)
 Claims only `furniture3d`. **Never together with the Colab furniture worker** (each puts the other's running jobs back to pending). Rooms stay on the Windows `local_worker.py`; both share the 6 GB GPU, so avoid room and furniture jobs at the same moment.
 1. Windows PowerShell, once: WSL memory 12 GB + swap 16 GB (TRELLIS needs ~7 GB RAM):
