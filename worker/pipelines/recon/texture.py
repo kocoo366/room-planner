@@ -450,3 +450,151 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
         tex_mesh(name, V, F, UV, img[::-1] if False else img)
         log(f'  {name[10:]}: {seen_pct:.0f} % seen, {mask.mean() * 100:.0f} % kept')
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Empty-room textures from the defurnished tripod 360 photos (12/24): the video-frame textures were rejected by
+# the user (blurry, patchwork, furniture smeared on the walls). Like Matterport's defurnishing: furniture is
+# painted out of the 2D panos (defurnish.py), then each room plane takes its colours straight from them.
+
+PANO_POW = 4.0  # per-texel weights score**PANO_POW: practically one photo per area, soft switch where two are equal
+
+
+def _spot_rigs(txt, M, spots):
+    """stem -> (R cam_from_plan, t) of the tripod rig (face 0 axes: x right, y down, z = pano centre column)."""
+    out = {}
+    for name, Rp, tp in _frames(None, txt, M, set(spots)):
+        if name.startswith('f0/') and name.split('/')[1][:-4] in spots:
+            out[name.split('/')[1][:-4]] = (Rp, tp)
+    return out
+
+
+def _blocked(C, P, L, skip=None):
+    """True where the plan segment camera C -> texel P crosses a wall of outline L (the column hides what is
+    behind it). Walls the texel itself lies on do not count."""
+    a = L
+    b = np.roll(L, -1, 0)
+    p = P[:, [0, 2]]
+    c = np.array([C[0], C[2]])
+    r = p - c
+    blk = np.zeros(len(P), bool)
+    for i in range(len(L)):
+        if skip is not None and i == skip:
+            continue
+        s = b[i] - a[i]
+        den = r[:, 0] * s[1] - r[:, 1] * s[0]
+        ok = np.abs(den) > 1e-9
+        q = a[i] - c
+        t = (q[0] * s[1] - q[1] * s[0]) / np.where(ok, den, 1)
+        u = (q[0] * r[:, 1] - q[1] * r[:, 0]) / np.where(ok, den, 1)
+        blk |= ok & (t > 1e-3) & (t < 1 - 1e-3) & (u > 1e-3) & (u < 1 - 1e-3)
+    return blk
+
+
+def _paint_panos(P, N, rigs, panos, L, skip=None):
+    h, w = P.shape[:2]
+    Q = P.reshape(-1, 3)
+    per = []
+    for stem, (Rp, tp) in rigs.items():
+        X = Q @ Rp.T + tp
+        C = -Rp.T @ tp
+        ray = Q - C
+        dist = np.linalg.norm(ray, axis=1)
+        cos = -(ray @ N) / np.maximum(dist, 1e-6)
+        ok = (cos > 0.05) & ~_blocked(C, Q, L, skip)
+        lon = np.arctan2(X[:, 0], X[:, 2])
+        lat = np.arctan2(-X[:, 1], np.hypot(X[:, 0], X[:, 2]))
+        pano = panos[stem]
+        H, W = pano.shape[:2]
+        u = (lon / (2 * math.pi) + 0.5) * W - 0.5
+        v = (0.5 - lat / math.pi) * H - 0.5
+        score = np.where(ok, cos / np.maximum(dist, 0.5) ** 2, 0)
+        per.append((score, u, v, pano))
+    best = np.max([p[0] for p in per], 0)
+    acc = np.zeros((len(Q), 3), np.float32)
+    wsum = np.zeros(len(Q), np.float32)
+    cols = []
+    for score, u, v, pano in per:
+        wgt = np.where(best > 0, (score / np.maximum(best, 1e-9)) ** PANO_POW, 0).astype(np.float32)
+        idx = np.nonzero(wgt > 0.01)[0]
+        col = _bilinear(pano, u[idx] % pano.shape[1], v[idx])
+        cols.append([idx, wgt[idx], col, 1.0])
+    # exposure: each photo scaled to agree with the blend where photos overlap
+    for _ in range(GAIN_ITERS + 1):
+        acc[:] = 0
+        wsum[:] = 0
+        for idx, wg, col, g in cols:
+            acc[idx] += col * g * wg[:, None]
+            wsum[idx] += wg
+        blend = acc / np.maximum(wsum, 1e-9)[:, None]
+        for c_ in cols:
+            idx, wg, col, g = c_
+            lc, lb = col.mean(1), blend[idx].mean(1)
+            okg = (lc > 10) & (wg < 0.9)  # texels shared with another photo
+            if okg.sum() > 200:
+                c_[3] = float(np.clip(np.median(lb[okg] / lc[okg]), 0.7, 1.4))
+    have = wsum > 0
+    out = np.zeros((len(Q), 3), np.uint8)
+    out[have] = np.clip(acc[have] / wsum[have, None], 0, 255).astype(np.uint8)
+    return out.reshape(h, w, 3), have.reshape(h, w)
+
+
+def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths, log=print):
+    """-> list of (name, textured trimesh) for floor, ceiling and every wall, from defurnished tripod panos."""
+    import trimesh
+    from PIL import Image
+    M = np.asarray(plan_from_sfm, float)
+    rigs = _spot_rigs(txt, M, [s for s in spots if s in empty_paths])
+    if not rigs:
+        raise RuntimeError('no posed tripod spot with an empty pano')
+    panos = {}
+    for stem in rigs:
+        buf = np.fromfile(empty_paths[stem], np.uint8)
+        panos[stem] = cv2.cvtColor(cv2.imdecode(buf, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+    log(f'texture (empty panos): {", ".join(sorted(rigs))}, {next(iter(panos.values())).shape[1]} px wide')
+    L = np.asarray(layout_poly, float)
+    ccw = np.sum(L[:, 0] * np.roll(L[:, 1], -1) - np.roll(L[:, 0], -1) * L[:, 1]) > 0
+    H = ceil - floor
+    out = []
+    for i, (a, b) in enumerate(zip(L, np.roll(L, -1, 0))):
+        d = b - a
+        Lw = float(np.hypot(*d))
+        if Lw < 0.05:
+            continue
+        u = np.array([d[0], 0, d[1]]) / Lw
+        nrm2 = np.array([-d[1], d[0]]) if ccw else np.array([d[1], -d[0]])
+        N = np.array([nrm2[0], 0, nrm2[1]]) / Lw
+        w = min(MAX_SIDE, max(2, int(round(Lw * RES))))
+        h = min(MAX_SIDE, max(2, int(round(H * RES))))
+        su = (np.arange(w) + 0.5) / w * Lw
+        sv = (np.arange(h) + 0.5) / h * H
+        P = np.array([a[0], floor, a[1]]) + su[None, :, None] * u + (H - sv)[:, None, None] * np.array([0, 1.0, 0])
+        img, mask = _paint_panos(P, N, rigs, panos, L, skip=i)
+        img = _fill(img, mask, log, f'wall {i}')
+        A, B = np.array([a[0], floor, a[1]]), np.array([b[0], floor, b[1]])
+        V = np.array([A, B, B + [0, H, 0], A + [0, H, 0]])
+        F = np.array([[0, 1, 2], [0, 2, 3]])
+        if np.dot(np.cross(V[1] - V[0], V[2] - V[0]), N) < 0:
+            F = F[:, ::-1]
+        UV = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)
+        out.append((f'structure_wall{i}', trimesh.Trimesh(V, F, visual=trimesh.visual.TextureVisuals(uv=UV, image=Image.fromarray(img)), process=False)))
+        log(f'  wall {i}: {Lw:.2f} m, {mask.mean() * 100:.0f} % from photos')
+    x0, z0 = L.min(0)
+    x1, z1 = L.max(0)
+    w = min(MAX_SIDE, max(2, int(round((x1 - x0) * RES))))
+    h = min(MAX_SIDE, max(2, int(round((z1 - z0) * RES))))
+    xs = x0 + (np.arange(w) + 0.5) / w * (x1 - x0)
+    zs = z0 + (np.arange(h) + 0.5) / h * (z1 - z0)
+    T = _ear_clip(L)
+    for name, y, N in (('structure_floor', floor, np.array([0, 1.0, 0])), ('structure_ceiling', ceil, np.array([0, -1.0, 0]))):
+        P = np.stack(np.broadcast_arrays(xs[None, :], np.full((h, w), y), zs[:, None]), -1)
+        img, mask = _paint_panos(P, N, rigs, panos, L)
+        img = _fill(img, mask, log, name[10:])
+        V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
+        UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]
+        F = T.copy()
+        if np.dot(np.cross(V[F[0, 1]] - V[F[0, 0]], V[F[0, 2]] - V[F[0, 0]]), N) < 0:
+            F = F[:, ::-1]
+        out.append((name, trimesh.Trimesh(V, F, visual=trimesh.visual.TextureVisuals(uv=UV, image=Image.fromarray(img)), process=False)))
+        log(f'  {name[10:]}: {mask.mean() * 100:.0f} % from photos')
+    return out

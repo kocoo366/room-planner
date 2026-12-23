@@ -33,6 +33,7 @@ def main():
     ap.add_argument('--mesh-infer-px', type=int, default=0, help='run the depth model on a smaller copy (CPU tests)')
     ap.add_argument('--split', action='store_true', help='mesh.glb -> room_split.glb: rebuilt structure + existing furniture (R3)')
     ap.add_argument('--layout-room', default='', help='room id of the checked 360 layout (merged room): its outline decides the walls of --split')
+    ap.add_argument('--empty-panos', default='', help='folder with <photo>_empty.jpg from scripts/defurnish_pano.py: --split textures the room from them')
     ap.add_argument('--publish', action='store_true', help='write each spot pose into its room (room.recon_pose) for the merge screen; needs --rooms')
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
@@ -96,6 +97,13 @@ def main():
         mp = os.path.join(work, 'mesh.glb')
         if not os.path.exists(mp):
             sys.exit('no mesh.glb yet: run with --mesh first')
+        empty = {}
+        if a.empty_panos:
+            for sn, sp in zip(spot_names, a.spots):
+                ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')
+                if os.path.exists(ep):
+                    empty[sn] = ep
+            print(f'empty panos: {sorted(empty)}', flush=True)
         lay = None
         if a.layout_room:
             ref_id = res['spots'][res['reference_spot']]['room_id']
@@ -103,7 +111,7 @@ def main():
             lay = split_mod.layout_in_mesh_frame(rooms[a.layout_room], ref_id, rooms[ref_id])
         sr = split_mod.split(mp, os.path.join(work, 'room_split.glb'), res.get('path_in_ref_plan', []), layout_poly=lay,
                              photos=(work, rec['model_txt'], res['plan_from_sfm'],
-                                     [k for k, v in res['spots'].items() if v.get('pose_ok')], paths) if lay is not None else None)
+                                     [k for k, v in res['spots'].items() if v.get('pose_ok')], paths, empty) if lay is not None else None)
         sr.pop('occ', None)
         sr['origin'] = [round(float(v), 3) for v in sr['origin']]
         sr['box'] = [round(float(v), 2) for v in sr['box']]
