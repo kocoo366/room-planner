@@ -323,6 +323,9 @@ Cutlines:
 
 - 12/23 step 3 "완성 보기" (user): steps 1 모양 확인 / 2 가구 놓기 / 3 완성 보기; step 3 = the place page in view-only mode (#room/<id>/done/<layoutId>: no drag, no catalog/save, footprint outlines hidden, warnings folded, placed furniture grouped with counts, [← 가구 배치 고치기]); place step [완성 보기 →] saves first; home "배치한 방" moved to the top, cards open step 3 ([고치기] -> step 2).
 
+- 12/23 recon on the laptop (branch recon, c952e3f): COLMAP GPU auto-detected from the help header ("without GPU support" = nocuda), RECON_ENABLED=1 gate, worker/setup_recon.ps1 (COLMAP 4.2.1 CUDA + FFmpeg 9.1 LGPL shared into C:/dev/_ext), room ids also from worker/.env; cached CEO office re-run = 12/22 numbers. User installed the tools on the laptop; the CEO office run waits for the lounge OOOSplat (3 min video, 1824 frames, > 4 h 40 min). Laptop files: C:/Users/<user>/Desktop/insta360.
+  Furniture fit verdict (user tape): chair 0.57 x 0.63 x 0.91 vs ~0.50 x 0.60 x 0.90 = match; table height +11 cm = a water bottle on the table modelled with it (not a model error); chair rear legs came out as one middle leg (unseen side guessed) -> shoot ~45 deg front-oblique. Walk-mode fade: user will remove it, timing depends on the 3D mesh review (pending).
+
 ## 11. Parked ideas (don't build)
 inpainting existing furniture, elevation drawings, multi-room, login
 - (12/17) per-shot tilt from T20 accelerometer (DeviceOrientation/DeviceMotion in capture UI, saved in params) -> stitcher uses measured pitch/roll instead of a per-row guess; main fix for stitch distortion (T07). Try after MVP if time.
