@@ -32,6 +32,7 @@ def main():
     ap.add_argument('--mesh-step', type=int, default=1, help='use every n-th video frame for the mesh')
     ap.add_argument('--mesh-infer-px', type=int, default=0, help='run the depth model on a smaller copy (CPU tests)')
     ap.add_argument('--split', action='store_true', help='mesh.glb -> room_split.glb: rebuilt structure + existing furniture (R3)')
+    ap.add_argument('--layout-room', default='', help='room id of the checked 360 layout (merged room): its outline decides the walls of --split')
     ap.add_argument('--publish', action='store_true', help='write each spot pose into its room (room.recon_pose) for the merge screen; needs --rooms')
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
@@ -94,9 +95,17 @@ def main():
         mp = os.path.join(work, 'mesh.glb')
         if not os.path.exists(mp):
             sys.exit('no mesh.glb yet: run with --mesh first')
-        sr = split_mod.split(mp, os.path.join(work, 'room_split.glb'), res.get('path_in_ref_plan', []))
+        lay = None
+        if a.layout_room:
+            ref_id = res['spots'][res['reference_spot']]['room_id']
+            rooms = align.fetch_rooms([a.layout_room, ref_id])
+            lay = split_mod.layout_in_mesh_frame(rooms[a.layout_room], ref_id, rooms[ref_id])
+        sr = split_mod.split(mp, os.path.join(work, 'room_split.glb'), res.get('path_in_ref_plan', []), layout_poly=lay)
         sr.pop('occ', None)
-        sr['origin'] = [round(v, 3) for v in sr['origin']]
+        sr['origin'] = [round(float(v), 3) for v in sr['origin']]
+        sr['box'] = [round(float(v), 2) for v in sr['box']]
+        if a.layout_room:
+            sr['layout_room'] = a.layout_room
         res['split'] = sr
         print('split', json.dumps({k: v for k, v in sr.items() if k != 'walls'}, ensure_ascii=False))
         with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:

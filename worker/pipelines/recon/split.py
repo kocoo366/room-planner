@@ -15,6 +15,7 @@ import numpy as np
 
 CELL = 0.05
 NEAR = 0.12  # m from a plane = part of it
+SNAP_FILL = 0.5  # share of occupied cells for a wall-bounded rectangle to count as room
 CLOSE = 10  # cells (0.5 m) of morphological closing on the footprint
 
 
@@ -53,7 +54,28 @@ def _walls(c, n, a, axis, floor, ceil, log):
     return out
 
 
-def split(mesh_path: str, out_glb: str, path_xz, log=print) -> dict:
+def layout_in_mesh_frame(layout: dict, ref_room_id: str, ref_room: dict):
+    """Floor polygon of a (merged) 360 layout room, in the mesh frame (= the reference spot room's plan).
+    A merged room lists its spots in merged_from (k quarter turns) with texture.panoramas[] in the same order;
+    a spot room itself maps 1:1."""
+    poly = np.asarray(layout['floor_polygon'], float)
+    mf = layout.get('merged_from') or []
+    cr = np.asarray(ref_room['texture']['camera_position'], float)[[0, 2]]
+    if not mf:
+        return poly
+    i = next((j for j, m in enumerate(mf) if m['room_id'] == ref_room_id), None)
+    pans = layout.get('texture', {}).get('panoramas') or []
+    if i is None or i >= len(pans):
+        raise RuntimeError('the layout room does not contain the reference spot')
+    cm = np.asarray(pans[i]['camera_position'], float)[[0, 2]]
+    k = (4 - int(mf[i]['k']) % 4) % 4
+    q = poly - cm
+    for _ in range(k):  # web merge.ts rot(): (x, z) -> (-z, x)
+        q = np.stack([-q[:, 1], q[:, 0]], 1)
+    return q + cr
+
+
+def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None) -> dict:
     import trimesh
     from scipy import ndimage
     from scipy.spatial import cKDTree
@@ -117,6 +139,56 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print) -> dict:
         keep = np.bincount(lab[pi_, pj_], minlength=nl + 1)
         keep[0] = 0
         occ = lab == int(np.argmax(keep))
+    # snap the footprint to the wall planes: partition the plan by every wall coordinate and keep the
+    # rectangles that are mostly occupied (12/23: walls followed the ragged evidence edge before)
+    def cuts(axis, lo, hi, nmax):
+        vs = sorted([lo, hi] + [w[1] for w in walls if w[0] == axis and lo + 0.15 < w[1] < hi - 0.15])
+        out = [vs[0]]
+        for v in vs[1:]:
+            if v - out[-1] >= 0.15:
+                out.append(v)
+        out[-1] = hi
+        return [min(nmax, max(0, int(round((v - lo) / CELL)))) for v in out]
+    ci = cuts(0, x0, x1, nx)
+    cj = cuts(2, z0, z1, nz)
+    snapped = np.zeros_like(occ)
+    for a0, a1 in zip(ci[:-1], ci[1:]):
+        for b0, b1 in zip(cj[:-1], cj[1:]):
+            if a1 > a0 and b1 > b0 and occ[a0:a1, b0:b1].mean() >= SNAP_FILL:
+                snapped[a0:a1, b0:b1] = True
+    if snapped.any():
+        occ = snapped
+    wall_check = []
+    if layout_poly is not None:
+        # the 360 layout (user checked) decides where the walls are; the mesh only colours and gives furniture
+        import cv2
+        L = np.asarray(layout_poly, float)
+        x0, z0 = L[:, 0].min(), L[:, 1].min()
+        x1, z1 = L[:, 0].max(), L[:, 1].max()
+        nx, nz = max(1, int(np.ceil((x1 - x0) / CELL))), max(1, int(np.ceil((z1 - z0) / CELL)))
+        img = np.zeros((nz, nx), np.uint8)
+        cv2.fillPoly(img, [np.round((L - [x0, z0]) / CELL).astype(np.int32)], 1)
+        occ = img.T.astype(bool)
+        inside_box = (c[:, 0] > x0 - 0.05) & (c[:, 0] < x1 + 0.05) & (c[:, 2] > z0 - 0.05) & (c[:, 2] < z1 + 0.05)
+        # how far each layout wall is from the nearest mesh wall plane facing the same way (report only)
+        ccw = np.sum(L[:, 0] * np.roll(L[:, 1], -1) - np.roll(L[:, 0], -1) * L[:, 1]) > 0
+        for a_, b_ in zip(L, np.roll(L, -1, 0)):
+            d = b_ - a_
+            if np.hypot(*d) < 0.3:
+                continue
+            axis = 0 if abs(d[0]) < abs(d[1]) else 2
+            at = (a_[0] + b_[0]) / 2 if axis == 0 else (a_[1] + b_[1]) / 2
+            nrm = np.array([-d[1], d[0]]) if ccw else np.array([d[1], -d[0]])  # interior side
+            sgn = int(np.sign(nrm[0] if axis == 0 else nrm[1]))
+            cand = [w[1] for w in walls if w[0] == axis and w[2] == sgn]
+            off = min((x - at for x in cand), key=abs) if cand else None
+            wall_check.append({'axis': 'x' if axis == 0 else 'z', 'at': round(float(at), 2), 'length': round(float(np.hypot(*d)), 2),
+                               'mesh_offset_m': None if off is None or abs(off) > 1.5 else round(float(off), 2)})
+        log('split: walls from the 360 layout; layout wall vs mesh plane offsets (m): '
+            + ', '.join(f"{w['length']}m:{w['mesh_offset_m']}" for w in wall_check))
+
+        def cell(x, z):
+            return (np.clip(((x - x0) / CELL).astype(int), 0, nx - 1), np.clip(((z - z0) / CELL).astype(int), 0, nz - 1))
     # colours: nearest mesh vertices near each surface
     def sampler(mask_faces):
         idx = np.unique(F[mask_faces].ravel())
@@ -147,7 +219,8 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print) -> dict:
     inside = inside_box & occ[fi, fj]
     near_plane = (c[:, 1] < floor + 0.06) | (c[:, 1] > ceil - 0.08)
     for axis, x, sgn, area, cover in walls:
-        near_plane |= (np.abs(n[:, axis]) > 0.7) & (np.abs(c[:, axis] - x) < NEAR)
+        if layout_poly is None:
+            near_plane |= (np.abs(n[:, axis]) > 0.7) & (np.abs(c[:, axis] - x) < NEAR)
     # also faces hugging the footprint boundary (wall surface noise)
     dist_in = ndimage.distance_transform_edt(occ) * CELL
     near_plane |= dist_in[fi, fj] < 0.12
@@ -209,7 +282,7 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print) -> dict:
         into = np.zeros(len(P), bool)
         into[ok] = occ[qi[ok], qj[ok]]
         P[~into] = P[~into][:, ::-1]
-        quads(P, colour(wa_s, wa_med, P.mean(1), 0.3))
+        quads(P, colour(wa_s, wa_med, P.mean(1), 0.6 if layout_poly is not None else 0.3))
     SV = np.concatenate(verts)
     SF = np.concatenate(faces)
     SC = np.concatenate(cols)
@@ -231,4 +304,5 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print) -> dict:
             'footprint_m2': round(float(occ.sum()) * CELL * CELL, 1),
             'walls': [{'axis': 'x' if w[0] == 0 else 'z', 'at': round(w[1], 2), 'normal': w[2], 'cover': round(w[4], 2)} for w in walls],
             'structure_tris': len(structure.faces), 'contents_tris': 0 if contents is None else len(contents.faces),
+            'walls_from': 'layout' if layout_poly is not None else 'mesh', 'wall_check': wall_check,
             'glb_mb': round(os.path.getsize(out_glb) / 1e6, 2), 'occ': occ, 'origin': (x0, z0)}
