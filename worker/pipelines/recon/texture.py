@@ -75,6 +75,32 @@ def _ray_depths(mesh, frames, size):
     return D
 
 
+def _occluders(mesh, layout_poly, floor, ceil, contents, log=print):
+    """Mesh used for the "is this photo blocked" test: the kept furniture + mesh near or beyond the walls,
+    floor and ceiling. Mesh pieces deep inside the room that the split did not keep (glass / blinds the depth
+    model placed 0.7 m too close, 12/24 CEO office) no longer hide the walls behind them from every photo."""
+    import open3d as o3d
+    V = np.asarray(mesh.vertices)
+    F = np.asarray(mesh.triangles)
+    c = V[F].mean(1)
+    L = np.asarray(layout_poly, float)
+    cell = 0.05
+    x0, z0 = L.min(0) - 1
+    nx, nz = (np.ceil((L.max(0) + 1 - [x0, z0]) / cell)).astype(int)
+    img = np.zeros((nz, nx), np.uint8)
+    cv2.fillPoly(img, [np.round((L - [x0, z0]) / cell).astype(np.int32)], 1)
+    dist = cv2.distanceTransform(img, cv2.DIST_L2, 5) * cell  # 0 outside the outline
+    i = np.clip(((c[:, 2] - z0) / cell).astype(int), 0, nz - 1)
+    j = np.clip(((c[:, 0] - x0) / cell).astype(int), 0, nx - 1)
+    keep = (dist[i, j] < 0.3) | (c[:, 1] < floor + 0.1) | (c[:, 1] > ceil - 0.1)
+    out = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(V), o3d.utility.Vector3iVector(F[keep]))
+    if contents is not None and len(contents.faces):
+        out += o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(np.asarray(contents.vertices, float)),
+                                         o3d.utility.Vector3iVector(np.asarray(contents.faces, np.int32)))
+    log(f'texture: occluders = {keep.sum()} of {len(F)} mesh faces near the walls + kept furniture')
+    return out
+
+
 def _displace(P, N, scene):
     """Move wall texels back onto the real surface behind the layout wall (blinds behind the window frame):
     projecting photos from the wrong depth cut the blinds and glued the table onto the window (12/23)."""
@@ -248,7 +274,7 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
     first = cv2.imread(os.path.join(work, 'images', frames[0][0]))
     size = first.shape[1]
     mesh = o3d.io.read_triangle_mesh(full_mesh_path)
-    depths = _ray_depths(mesh, frames, size)
+    depths = _ray_depths(_occluders(mesh, layout_poly, floor, ceil, contents, log), frames, size)
     import open3d.core as o3c
     scene_rc = o3d.t.geometry.RaycastingScene()
     scene_rc.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
