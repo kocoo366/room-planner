@@ -17,6 +17,8 @@ from . import depth as depth_mod
 from .cubemap import quat_to_rotmat
 
 FOV = 90.0  # cube faces
+MIN_WEIGHT = 3.0  # a surface must be seen by >= 3 faces (drops one-off depth noise)
+BLOCKS = 60_000  # 8^3-voxel blocks (0.32 m at 4 cm): ~0.6 GB, enough for the lounge
 
 
 def read_model(txt: str):
@@ -58,8 +60,14 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
     frames = sorted({n.split('/')[1][:-4] for n in imgs if n.split('/')[1].startswith('v')})[::step]
     keep = set(frames)
     size = None
-    vol = o3d.pipelines.integration.ScalableTSDFVolume(
-        voxel_length=voxel, sdf_trunc=4 * voxel, color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
+    import open3d.core as o3c
+    # tensor VoxelBlockGrid: the legacy ScalableTSDFVolume of Open3D 0.20 (Windows wheel) integrates nothing
+    # (12/23: a flat 3 m test depth gave 0 voxels; the laptop run kept only a strip at camera height)
+    dev = o3c.Device('CPU:0')
+    vbg = o3d.t.geometry.VoxelBlockGrid(attr_names=('tsdf', 'weight', 'color'),
+                                        attr_dtypes=(o3c.float32, o3c.float32, o3c.float32),
+                                        attr_channels=((1), (1), (3)), voxel_size=voxel, block_resolution=8,
+                                        block_count=BLOCKS, device=dev)
     ratios, used, t0 = [], 0, time.time()
     names = [n for n in sorted(imgs) if n.split('/')[1][:-4] in keep]
     log(f'mesh: {len(frames)} frames, {len(names)} faces, depth on {depth_mod.device()}')
@@ -92,19 +100,20 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
         d = d * r
         d[(~ok) | (d < 0.5) | (d > max_depth)] = 0  # < 0.5 m: the person holding the camera
         f = size / 2.0
-        intr = o3d.camera.PinholeCameraIntrinsic(size, size, f, f, f, f)
+        K = o3c.Tensor([[f, 0, f], [0, f, f], [0, 0, 1]], o3c.float64)
         Rp = Rc @ R.T
         ext = np.eye(4)
         ext[:3, :3] = Rp
         ext[:3, 3] = -Rp @ t + s * tc
-        rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
-            o3d.geometry.Image(np.ascontiguousarray(rgb)), o3d.geometry.Image(d.astype(np.float32)),
-            depth_scale=1.0, depth_trunc=max_depth, convert_rgb_to_intensity=False)
-        vol.integrate(rgbd, intr, ext)
+        E = o3c.Tensor(ext)
+        dimg = o3d.t.geometry.Image(np.ascontiguousarray(d.astype(np.float32))).to(dev)
+        cimg = o3d.t.geometry.Image(np.ascontiguousarray(rgb.astype(np.float32) / 255.0)).to(dev)
+        blk = vbg.compute_unique_block_coordinates(dimg, K, E, 1.0, max_depth, trunc_voxel_multiplier=4.0)
+        vbg.integrate(blk, dimg, cimg, K, E, 1.0, max_depth, trunc_voxel_multiplier=4.0)
         used += 1
         if n_i % 50 == 49:
             log(f'  {n_i + 1}/{len(names)} faces ({time.time() - t0:.0f} s)')
-    m = vol.extract_triangle_mesh()
+    m = vbg.extract_triangle_mesh(weight_threshold=MIN_WEIGHT).to_legacy()
     v = np.asarray(m.vertices)
     keep_v = (v[:, 1] > -0.3) & (v[:, 1] < ceiling_m + 0.3)
     m.remove_vertices_by_mask(~keep_v)
