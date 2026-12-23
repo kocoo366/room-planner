@@ -156,6 +156,19 @@ def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], t
             if not path or math.hypot(q[0] - path[-1][0], q[1] - path[-1][1]) >= PATH_STEP:
                 path.append(q)
         out['path_in_ref_plan'] = [[round(x, 2), round(z, 2)] for x, z in path[:PATH_MAX]]
+        # SfM world -> reference room plan (metres, y up from the floor) as one 3x4 similarity, for the room
+        # mesh: px = cr0 + s((w.e2 - h1)cos d + (w.e1 - h0)sin d), pz = cr2 - s((w.e1 - h0)cos d - (w.e2 - h1)sin d)
+        d = math.radians(beta_r - theta[ref])
+        h0, h1 = horiz(poses[ref][1])
+        cd, sd = math.cos(d), math.sin(d)
+        M = np.zeros((3, 4))
+        M[0, :3] = scale * (cd * e2 + sd * e1)
+        M[0, 3] = cr[0] - scale * (cd * h1 + sd * h0)
+        M[1, :3] = scale * up
+        M[1, 3] = -scale * floor
+        M[2, :3] = -scale * (cd * e1 - sd * e2)
+        M[2, 3] = cr[2] + scale * (cd * h0 - sd * h1)
+        out['plan_from_sfm'] = M.round(6).tolist()
     # a spot registered in the wrong place (12/23 lounge main room: two photos from opposite corners came out
     # 1.9 m apart; one had 25 % off scale, the other a 5.3 deg turn residual) must not seed the merge
     for s, v in spot_out.items():

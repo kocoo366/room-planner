@@ -16,6 +16,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'worker'))
 from pipelines.recon import align, sfm  # noqa: E402
+from pipelines.recon import mesh as mesh_mod  # noqa: E402
 
 EXT = 'C:/dev/_ext'
 
@@ -26,6 +27,9 @@ def main():
     ap.add_argument('--video', required=True)
     ap.add_argument('--spots', nargs='*', default=[])
     ap.add_argument('--rooms', nargs='*', default=[], help='room id per spot (same order), to compare/align')
+    ap.add_argument('--mesh', action='store_true', help='room mesh: per-face depth + TSDF fusion -> <work>/mesh.glb (needs --rooms)')
+    ap.add_argument('--mesh-step', type=int, default=1, help='use every n-th video frame for the mesh')
+    ap.add_argument('--mesh-infer-px', type=int, default=0, help='run the depth model on a smaller copy (CPU tests)')
     ap.add_argument('--publish', action='store_true', help='write each spot pose into its room (room.recon_pose) for the merge screen; needs --rooms')
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
@@ -75,6 +79,15 @@ def main():
     with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
         json.dump(res, fh, ensure_ascii=False, indent=1)
     print(json.dumps(res, ensure_ascii=False, indent=1))
+    if a.mesh:
+        if 'plan_from_sfm' not in res:
+            sys.exit('mesh needs the reference room (--rooms) for the plan frame')
+        mr = mesh_mod.build(work, rec['model_txt'], res['plan_from_sfm'], res['ceiling_m'], os.path.join(work, 'mesh.glb'),
+                            step=a.mesh_step, infer_px=a.mesh_infer_px or None)
+        res['mesh'] = mr
+        print('mesh', json.dumps(mr, ensure_ascii=False))
+        with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
+            json.dump(res, fh, ensure_ascii=False, indent=1)
     if a.publish:
         ids = align.publish(res, a.tag)
         print(f'published recon_pose to {len(ids)} room(s): {ids}' if ids else 'nothing published (no --rooms / no reference spot)')

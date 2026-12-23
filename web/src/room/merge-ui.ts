@@ -272,7 +272,10 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       const np = n - nv;
       photoNote = `${nv ? `영상으로 맞춘 지점 ${nv}개 · ` : ''}사진으로 맞춘 지점 ${np}개${n < base.length - 1 ? ' · 나머지는 벽 모양으로 맞춤 (확인 필요)' : ''}`;
     } catch (e) {
-      photoNote = `사진 비교 실패 → 벽 모양으로 맞춤 (방 워커가 켜져 있는지 확인)`;
+      // keep the video / path placement already shown, but record how each spot was placed (12/23: a saved
+      // merge had no pose_source because this path never set it)
+      if (edits === edits0 && my === runId) spots = spots.map((s, i) => ({ ...s, source: i === 0 ? 'reference' : video[i] ? 'video' : 'walls' }));
+      photoNote = `${nv ? `영상으로 맞춘 지점 ${nv}개 · ` : ''}사진 비교 실패 → 나머지는 벽 모양${path ? '·걸은 경로' : ''}로 맞춤 (방 워커가 켜져 있는지 확인)`;
       console.warn('spot_align', e);
     } finally {
       autoBtn.disabled = false;
