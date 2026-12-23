@@ -21,7 +21,7 @@ LAMA_MD5 = 'e3aa4aaa15225a33ec84f9f4bc47e500'
 # ADE20K classes that belong to the room itself (kept); everything else is furniture / objects / people
 KEEP = {'wall', 'floor', 'ceiling', 'windowpane', 'door', 'double door', 'screen door', 'column', 'curtain',
         'blind', 'light', 'sky', 'building', 'skyscraper', 'tree', 'road', 'house', 'grass', 'sidewalk',
-        'railing', 'stairs', 'stairway', 'step', 'rug', 'glass', 'fence', 'mountain', 'field', 'earth', 'water'}
+        'railing', 'signboard', 'stairs', 'stairway', 'step', 'rug', 'glass', 'fence', 'mountain', 'field', 'earth', 'water'}
 VIEW_PX = 768
 WORK_W = 2048  # LaMa runs on the pano at this width; the result is blended into the full-resolution photo
 TRIPOD_LAT = -62.0  # tripod legs / shadow around the nadir are painted out too
@@ -33,13 +33,16 @@ def _device():
 
 
 def _views():
-    """cam_from_rig rotations: 8 side views (45 deg apart) + up + down, 90 deg FOV (rig: x right, y down, z fwd)."""
+    """cam_from_rig rotations: 8 side views (45 deg apart), 8 views 45 deg down, up + down, 90 deg FOV (rig: x right, y down, z fwd)."""
     out = []
-    for k in range(8):
-        a = math.radians(45 * k)
-        fwd = np.array([math.sin(a), 0.0, math.cos(a)])
-        down = np.array([0.0, 1.0, 0.0])
-        out.append(np.stack([np.cross(down, fwd), down, fwd]))
+    for pitch in (0, 45):  # 45 deg down: big furniture right next to the tripod fits in one view (12/24, 021 desk)
+        p_ = math.radians(pitch)
+        for k in range(8):
+            a = math.radians(45 * k + 22.5 * (pitch > 0))
+            fwd = np.array([math.sin(a) * math.cos(p_), math.sin(p_), math.cos(a) * math.cos(p_)])
+            right = np.array([math.cos(a), 0.0, -math.sin(a)])
+            down = np.cross(fwd, right)
+            out.append(np.stack([right, down, fwd]))
     for fwd, down in ((np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, 1.0])),
                       (np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, -1.0]))):
         out.append(np.stack([np.cross(down, fwd), down, fwd]))
