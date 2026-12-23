@@ -72,6 +72,8 @@ def layers(h: np.ndarray, below: float):
 
 SCALE_TOL = 0.10  # own tripod-height scale vs the median
 TURN_TOL = 3.0    # deg off the nearest quarter turn (HorizonNet plans are axis-aligned)
+PATH_STEP = 0.3   # m between kept points of the walked path
+PATH_MAX = 600
 
 
 def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], tripod: float, room_ids: list[str]) -> dict:
@@ -141,6 +143,19 @@ def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], t
                                 'dx': round(target[0] - x, 3), 'dz': round(target[1] - z, 3),
                                 'camera_in_ref_plan': [round(target[0], 3), round(target[1], 3)]})
         out['reference_spot'] = ref
+        # the walked video path in the reference plan (12/23): the merged room must cover it, which places
+        # spots whose photos did not register (lounge main room) between the arms instead of anywhere
+        def to_ref(w):
+            dw = (horiz(w) - horiz(poses[ref][1])) * scale
+            a = math.radians(math.degrees(math.atan2(dw[1], dw[0])) - theta[ref] + beta_r)
+            dist = float(np.hypot(*dw))
+            return (cr[0] + dist * math.sin(a), cr[2] - dist * math.cos(a))
+        path = []
+        for v in vids:
+            q = to_ref(poses[v][1])
+            if not path or math.hypot(q[0] - path[-1][0], q[1] - path[-1][1]) >= PATH_STEP:
+                path.append(q)
+        out['path_in_ref_plan'] = [[round(x, 2), round(z, 2)] for x, z in path[:PATH_MAX]]
     # a spot registered in the wrong place (12/23 lounge main room: two photos from opposite corners came out
     # 1.9 m apart; one had 25 % off scale, the other a 5.3 deg turn residual) must not seed the merge
     for s, v in spot_out.items():
@@ -184,6 +199,7 @@ def publish(res: dict, tag: str) -> list[str]:
             print(f'  {s}: not published ({v["rejected"]})')
             continue
         pose = {'source': 'video_sfm', 'tag': tag, 'ref_room_id': ref_id,
+                **({'path': res['path_in_ref_plan']} if s == ref_spot and 'path_in_ref_plan' in res else {}),
                 'k': 0 if s == ref_spot else v['k'], 'dx': 0.0 if s == ref_spot else v['dx'],
                 'dz': 0.0 if s == ref_spot else v['dz'], 'turn_residual_deg': v['turn_residual_deg'],
                 'scale_m_per_unit': res['scale_m_per_unit']}

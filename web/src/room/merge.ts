@@ -173,28 +173,42 @@ function intrusion(W: Wall[], polys: Vec2[][], dx: number, dz: number): number {
   return len;
 }
 
+const PATH_STEP = 0.3; // = worker recon align PATH_STEP
+const PATH_W = 1.0; // one metre of covered walked path counts like one metre of matching wall
+
 /** Shift for spot b (rotation already set) that lays its walls onto the walls of the spots in `fixed`. */
-export function autoShift(fixed: Spot[], b: Spot): { dx: number; dz: number; score: number } {
+export function autoShift(fixed: Spot[], b: Spot, path: Vec2[] | null = null): { dx: number; dz: number; score: number } {
   const A = fixed.flatMap((s) => walls(placed(s).poly));
   const B = walls(placed({ ...b, dx: 0, dz: 0 }).poly);
+  const fixedPolys = fixed.map((s) => placed(s).poly);
+  const bPoly = placed({ ...b, dx: 0, dz: 0 }).poly;
+  // walked video path not yet inside any placed spot: B should cover it (12/23, lounge main room)
+  const open = (path ?? []).filter(([x, z]) => !fixedPolys.some((p) => pointInPoly(x, z, p)));
   const cand = (vertical: boolean) => {
     const out = new Set<number>();
     for (const a of A) for (const w of B) if (a.vertical === vertical && w.vertical === vertical && a.n === w.n) out.add(round(a.c - w.c, 2));
+    if (open.length) {
+      // also: B's box centred on the uncovered path, and its walls on that path's extent
+      const k = vertical ? 0 : 1;
+      const lo = Math.min(...open.map((p) => p[k])), hi = Math.max(...open.map((p) => p[k]));
+      const blo = Math.min(...bPoly.map((p) => p[k])), bhi = Math.max(...bPoly.map((p) => p[k]));
+      [(lo + hi) / 2 - (blo + bhi) / 2, lo - blo - 0.3, hi - bhi + 0.3].forEach((v) => out.add(round(v, 2)));
+    }
     return [...out];
   };
   const cx = cand(true);
   const cz = cand(false);
-  const fixedPolys = fixed.map((s) => placed(s).poly);
-  const bPoly = placed({ ...b, dx: 0, dz: 0 }).poly;
   let best = { dx: b.dx, dz: b.dz, score: -Infinity };
   for (const dx of cx.length ? cx : [0])
     for (const dz of cz.length ? cz : [0]) {
       const { score: m } = matchScore(A, B, dx, dz, 0.3);
-      if (m <= 0) continue;
-      // walls of B crossing floor the fixed spots saw as open, and vice versa
       const bShift = bPoly.map(([x, z]) => [x + dx, z + dz] as Vec2);
+      // metres of uncovered walked path that this placement covers (path points are ~0.3 m apart)
+      const cov = open.length ? open.filter(([x, z]) => pointInPoly(x, z, bShift)).length * PATH_STEP : 0;
+      if (m <= 0 && cov <= 0) continue;
+      // walls of B crossing floor the fixed spots saw as open, and vice versa
       const pen = intrusion(B, fixedPolys, dx, dz) + intrusion(A, [bShift], 0, 0);
-      const score = m - 1.0 * pen;
+      const score = m - 1.0 * pen + PATH_W * cov;
       if (score > best.score + 1e-6) best = { dx, dz, score };
     }
   if (best.score === -Infinity) best = { dx: b.dx, dz: b.dz, score: 0 };
@@ -240,7 +254,18 @@ export type KnownPose = { k: number; dx: number; dz: number };
  * room: k / dx / dz relative to ref_room_id, same convention as KnownPose). Re-expressed relative to spots[0]
  * (which the merge keeps fixed); null where a spot has none or belongs to another reconstruction.
  */
-export type ReconPose = KnownPose & { ref_room_id: string; source: 'video_sfm'; tag?: string; turn_residual_deg?: number };
+export type ReconPose = KnownPose & { ref_room_id: string; source: 'video_sfm'; tag?: string; turn_residual_deg?: number; path?: Vec2[] };
+
+/** The walked video path (stored with the reference spot's pose) in spots[0]'s frame, or null. */
+export function reconPath(spots: Spot[]): Vec2[] | null {
+  const rp = (s: Spot) => (s.room as RoomJson & { recon_pose?: ReconPose }).recon_pose ?? null;
+  const p0 = rp(spots[0]);
+  if (!p0) return null;
+  const holder = spots.find((s) => rp(s)?.path && rp(s)!.ref_room_id === p0.ref_room_id);
+  const path = holder ? rp(holder)!.path! : null;
+  if (!path?.length) return null;
+  return path.map(([x, z]) => rot([x - p0.dx, z - p0.dz], 4 - (p0.k % 4)));
+}
 export function reconKnown(spots: Spot[]): (KnownPose | null)[] {
   const rp = (s: Spot) => (s.room as RoomJson & { recon_pose?: ReconPose }).recon_pose ?? null;
   const ref = rp(spots[0])?.ref_room_id;
@@ -256,7 +281,7 @@ export function reconKnown(spots: Spot[]): (KnownPose | null)[] {
 }
 
 /** Spot 1 fixed; spots with a photo-based pose keep it, the others get heading turns + wall voting. */
-export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot[] {
+export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = [], path: Vec2[] | null = null): Spot[] {
   const out: Spot[] = [{ ...spots[0], k: 0, dx: 0, dz: 0 }];
   const rest = spots.slice(1).map((s, i) => ({ s, p: known[i + 1] ?? null }));
   for (const { s, p } of rest) if (p) out.push({ ...s, ...p });
@@ -276,7 +301,7 @@ export function autoAlign(spots: Spot[], known: (KnownPose | null)[] = []): Spot
       const ref = ps.length ? ps : out;
       const g = guessTurns(spots[0].room, s.room);
       for (let k = 0; k < 4; k++) {
-        const r = autoShift(ref, { ...s, k });
+        const r = autoShift(ref, { ...s, k }, ps.length ? null : path);
         // same rectangle: both photos saw the same box -> pick the turn whose outlines overlap most
         // (wall voting alone mixes up turns when the two photos measured somewhat different sizes)
         const score = ps.length

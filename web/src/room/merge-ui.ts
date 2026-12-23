@@ -4,7 +4,7 @@ import { h } from '../shared/dom';
 import { createRoom, type RoomRow } from '../api/rooms';
 import { createJob, outputUrl, waitForJob } from '../api/client';
 import { spotPhoto, type SpotPhoto } from './spot-photo';
-import { autoAlign, autoShift, mergeSpots, placed, rectOf, reconKnown, spotOutline, type KnownPose, type PoseSource, type Spot } from './merge';
+import { autoAlign, autoShift, mergeSpots, placed, rectOf, reconKnown, reconPath, spotOutline, type KnownPose, type PoseSource, type Spot } from './merge';
 import type { Vec2 } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -167,6 +167,9 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       svg.append(svgEl('image', { href: ph.url, x: ph.x0, y: ph.z0, width: ph.w, height: ph.h, preserveAspectRatio: 'none',
         transform: `matrix(${cs} ${sn} ${-sn} ${cs} ${s.dx} ${s.dz})`, opacity: (single ? i === sel : rectKey(i) === selKey) ? 0.95 : 0.3, 'pointer-events': 'none' }));
     }
+    // walked video path (when the spots come from a 360 video SfM): the merged room should cover it
+    const walk = spots[0] && spots[0].k === 0 && !spots[0].dx && !spots[0].dz ? reconPath(spots) : null;
+    if (walk) svg.append(svgEl('polyline', { points: walk.map((q) => q.join(',')).join(' '), fill: 'none', stroke: '#ffd60a', 'stroke-width': sw * 0.8, 'stroke-dasharray': `${sw * 2} ${sw * 2}`, opacity: 0.8, 'pointer-events': 'none' }));
     P.forEach((p, i) => {
       const c = groupColor(i);
       const on = single ? i === sel : rectKey(i) === selKey;
@@ -226,9 +229,10 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
     const base = spots.map((s) => ({ ...s, k: 0, dx: 0, dz: 0 }));
     // 1st choice (12/23): poses from the 360 video SfM, stored in the spot rooms -> no worker job needed
     const video = reconKnown(base);
+    const path = reconPath(base); // walked video path: spots without a video pose must cover it
     const nv = video.slice(1).filter(Boolean).length;
     const mark = (known: (KnownPose | null)[], kind: (i: number) => PoseSource) => {
-      spots = autoAlign(base, known).map((s) => {
+      spots = autoAlign(base, known, path).map((s) => {
         const i = base.findIndex((b) => b.id === s.id);
         return { ...s, source: i === 0 ? 'reference' : kind(i) };
       });
@@ -240,7 +244,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       render();
       return;
     }
-    spots = autoAlign(base, video);
+    spots = autoAlign(base, video, path);
     photoNote = nv ? `영상으로 맞춘 지점 ${nv}개 · 나머지 사진 비교 중… (방 워커)` : '사진 비교 중… (방 워커)';
     render();
     try {
@@ -261,7 +265,7 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       }
       if (!n) {
         photoNote = '사진으로 확실히 맞춘 지점 없음 · 벽 모양으로 맞춤 (확인 필요)';
-        spots = spots.map((s, i) => ({ ...s, source: i === 0 ? 'reference' : 'walls' }));
+        spots = spots.map((s, i) => ({ ...s, source: i === 0 ? 'reference' : video[i] ? 'video' : 'walls' }));
         return; // keep the wall placement already shown: no second jump
       }
       mark(known, (i) => (video[i] ? 'video' : photo[i] ? 'photo' : 'walls'));
