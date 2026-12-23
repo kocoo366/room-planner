@@ -75,7 +75,8 @@ def layout_in_mesh_frame(layout: dict, ref_room_id: str, ref_room: dict):
     return q + cr
 
 
-def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None) -> dict:
+def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None, photos=None) -> dict:
+    """photos = (work, model_txt, plan_from_sfm): with layout_poly, texture the structure from the video frames."""
     import trimesh
     from scipy import ndimage
     from scipy.spatial import cKDTree
@@ -311,7 +312,24 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None) ->
         parts = [p for p in parts if furniture_like(p)]
         contents = trimesh.util.concatenate(parts) if parts else None
     scene = trimesh.Scene()
-    scene.add_geometry(structure, node_name='structure', geom_name='structure')
+    textured = None
+    if photos is not None and layout_poly is not None:
+        from . import texture
+        # wall_check lists the layout walls in outline order, skipping < 0.3 m edges: map back by position
+        L_ = np.asarray(layout_poly, float)
+        offs, k_ = {}, 0
+        for i_, (a_, b_) in enumerate(zip(L_, np.roll(L_, -1, 0))):
+            if np.hypot(*(b_ - a_)) < 0.3:
+                continue
+            if k_ < len(wall_check):
+                offs[i_] = wall_check[k_]['mesh_offset_m']
+            k_ += 1
+        textured = texture.build(photos[0], photos[1], photos[2], mesh_path, layout_poly, floor, ceil, log, offs)
+    if textured:
+        for name, tm in textured:
+            scene.add_geometry(tm, node_name=name, geom_name=name)
+    else:
+        scene.add_geometry(structure, node_name='structure', geom_name='structure')
     if contents is not None:
         scene.add_geometry(contents, node_name='contents', geom_name='contents')
     scene.export(out_glb)

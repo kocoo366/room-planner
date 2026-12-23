@@ -1,0 +1,263 @@
+"""Photo textures for the rebuilt room structure (12/23: vertex colours at 4-5 cm were unreadable).
+
+Each structure surface (walls along the layout outline, floor, ceiling) gets its own texture at RES px/m,
+filled from the video's cube-face photos: per texel, the frames that see it from close and head-on, with
+occlusion from the full TSDF mesh (raycast depth per frame), so furniture in front of a wall is not painted
+onto it. Frames within 70 % of the best score are blended to hide seams.
+"""
+import math
+import os
+
+import cv2
+import numpy as np
+
+from .cubemap import quat_to_rotmat
+
+RES = 100          # texels per metre (1 cm)
+MAX_SIDE = 2048
+RAY_PX = 192       # raycast depth resolution per face
+OCC_TOL = 0.25     # m: texel may sit this far behind the first mesh hit (layout vs mesh wall offsets)
+MIN_COS = 0.25
+BLEND = 0.7
+
+
+def _frames(work, txt, M):
+    s = float(np.cbrt(abs(np.linalg.det(M[:, :3]))))
+    R = M[:, :3] / s
+    t = M[:, 3]
+    out = []
+    with open(os.path.join(txt, 'images.txt'), encoding='utf-8') as fh:
+        lines = [l for l in fh if not l.startswith('#')]
+    for i in range(0, len(lines) - 1, 2):
+        p = lines[i].split()
+        if len(p) < 10 or not p[9].split('/')[1].startswith('v'):
+            continue
+        Rc = quat_to_rotmat([float(v) for v in p[1:5]])
+        tc = np.array([float(v) for v in p[5:8]])
+        Rp = Rc @ R.T
+        tp = -Rp @ t + s * tc
+        out.append((p[9], Rp, tp))
+    return out
+
+
+def _ray_depths(mesh, frames, size):
+    import open3d as o3d
+    import open3d.core as o3c
+    sc = o3d.t.geometry.RaycastingScene()
+    sc.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
+    g = (np.arange(RAY_PX) + 0.5) / RAY_PX * 2 - 1  # normalised image coords, f = size/2 -> x/z in [-1, 1]
+    xx, yy = np.meshgrid(g, g)
+    dirs_cam = np.stack([xx, yy, np.ones_like(xx)], -1).reshape(-1, 3)
+    dirs_cam /= np.linalg.norm(dirs_cam, axis=1, keepdims=True)
+    D = np.empty((len(frames), RAY_PX, RAY_PX), np.float32)
+    for k, (_, Rp, tp) in enumerate(frames):
+        C = -Rp.T @ tp
+        d = dirs_cam @ Rp  # = Rp^T d per row
+        rays = np.concatenate([np.tile(C, (len(d), 1)), d], 1).astype(np.float32)
+        d_img = sc.cast_rays(o3c.Tensor(rays))['t_hit'].numpy().reshape(RAY_PX, RAY_PX)
+        # close small holes of the TSDF mesh (furniture with gaps let walls / floor behind it through):
+        # nearest hit in a 5 x 5 neighbourhood
+        d_img = np.where(np.isfinite(d_img), d_img, 1e4).astype(np.float32)
+        D[k] = cv2.erode(d_img, np.ones((5, 5), np.uint8))
+    return D
+
+
+def _bilinear(img, x, y):
+    H, W = img.shape[:2]
+    x = np.clip(x, 0, W - 1.001)
+    y = np.clip(y, 0, H - 1.001)
+    x0 = x.astype(int)
+    y0 = y.astype(int)
+    fx = (x - x0)[:, None]
+    fy = (y - y0)[:, None]
+    I = img.astype(np.float32)
+    return (I[y0, x0] * (1 - fx) * (1 - fy) + I[y0, x0 + 1] * fx * (1 - fy)
+            + I[y0 + 1, x0] * (1 - fx) * fy + I[y0 + 1, x0 + 1] * fx * fy)
+
+
+def _paint(P, N, frames, depths, images, size, tol=OCC_TOL):
+    """P: h x w x 3 texel centres, N: surface normal (toward the room). Returns h x w x 3 uint8, mask."""
+    h, w = P.shape[:2]
+    Q = P.reshape(-1, 3)
+    f = size / 2.0
+    best = np.zeros(len(Q), np.float32)
+    per = []
+    for k, (name, Rp, tp) in enumerate(frames):
+        X = Q @ Rp.T + tp
+        z = X[:, 2]
+        ok = z > 0.15
+        u = np.where(ok, X[:, 0] / np.maximum(z, 1e-6), 9)
+        v = np.where(ok, X[:, 1] / np.maximum(z, 1e-6), 9)
+        ok &= (np.abs(u) < 0.98) & (np.abs(v) < 0.98)
+        if not ok.any():
+            per.append(None)
+            continue
+        C = -Rp.T @ tp
+        ray = Q - C
+        dist = np.linalg.norm(ray, axis=1)
+        cos = -(ray @ N) / np.maximum(dist, 1e-6)
+        ok &= cos > MIN_COS
+        ri = np.clip(((v + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
+        rj = np.clip(((u + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
+        hit = depths[k][ri, rj]
+        ok &= ~(dist > hit + tol)
+        score = np.where(ok, cos / np.maximum(dist, 0.3) ** 2, 0).astype(np.float32)
+        best = np.maximum(best, score)
+        idx = np.nonzero(score > 0)[0]
+        per.append((idx, score[idx], (u[idx] + 1) * f, (v[idx] + 1) * f))
+    acc = np.zeros((len(Q), 3), np.float32)
+    wsum = np.zeros(len(Q), np.float32)
+    for k, item in enumerate(per):
+        if item is None or len(item[0]) == 0:
+            continue
+        idx, sc, px, py = item
+        keep = sc >= BLEND * best[idx]
+        if not keep.any():
+            continue
+        idx, sc, px, py = idx[keep], sc[keep], px[keep], py[keep]
+        img = images(frames[k][0])
+        col = _bilinear(img, px - 0.5, py - 0.5)
+        wgt = sc ** 2
+        acc[idx] += col * wgt[:, None]
+        wsum[idx] += wgt
+    have = wsum > 0
+    out = np.zeros((len(Q), 3), np.uint8)
+    out[have] = np.clip(acc[have] / wsum[have, None], 0, 255).astype(np.uint8)
+    return out.reshape(h, w, 3), have.reshape(h, w)
+
+
+def _fill(img, mask):
+    """Small unseen gaps: inpainted from around; large unseen areas (under furniture): the surface's median
+    colour (inpainting them smeared furniture-coloured streaks)."""
+    if mask.all():
+        return img
+    if not mask.any():
+        img[:] = 180
+        return img
+    med = np.median(img[mask], 0).astype(np.uint8)
+    far = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 3) > 12
+    small = cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    sm = cv2.resize(mask.astype(np.uint8), (small.shape[1], small.shape[0]), interpolation=cv2.INTER_NEAREST)
+    filled = cv2.inpaint(small, (1 - sm).astype(np.uint8), 5, cv2.INPAINT_TELEA)
+    big = cv2.resize(filled, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
+    img[~mask] = big[~mask]
+    if far.any():
+        soft = cv2.GaussianBlur(far.astype(np.float32), (0, 0), 6)[..., None]
+        img[:] = (img * (1 - soft) + med * soft).astype(np.uint8)
+    return img
+
+
+def _ear_clip(poly):
+    """Triangulate a simple polygon (CCW or CW), indices into poly."""
+    pts = [tuple(p) for p in poly]
+    idx = list(range(len(pts)))
+    area = sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
+    sgn = 1 if area > 0 else -1
+    tris = []
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    guard = 0
+    while len(idx) > 3 and guard < 10000:
+        guard += 1
+        for k in range(len(idx)):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            a, b, c = pts[i0], pts[i1], pts[i2]
+            if sgn * cross(a, b, c) <= 1e-12:
+                continue
+            if any(sgn * cross(a, b, pts[j]) > 0 and sgn * cross(b, c, pts[j]) > 0 and sgn * cross(c, a, pts[j]) > 0
+                   for j in idx if j not in (i0, i1, i2)):
+                continue
+            tris.append((i0, i1, i2))
+            idx.pop(k)
+            break
+        else:
+            break
+    if len(idx) == 3:
+        tris.append(tuple(idx))
+    return np.array(tris)
+
+
+def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, log=print, wall_offsets=None):
+    """-> list of (name, trimesh.Trimesh with texture) for floor, ceiling and every wall."""
+    import open3d as o3d
+    import trimesh
+    from PIL import Image
+
+    M = np.asarray(plan_from_sfm, float)
+    frames = _frames(work, txt, M)
+    if not frames:
+        raise RuntimeError('no video frames in the model')
+    first = cv2.imread(os.path.join(work, 'images', frames[0][0]))
+    size = first.shape[1]
+    mesh = o3d.io.read_triangle_mesh(full_mesh_path)
+    depths = _ray_depths(mesh, frames, size)
+    cache = {}
+
+    def images(name):
+        if name not in cache:
+            if len(cache) > 400:
+                cache.clear()
+            cache[name] = cv2.cvtColor(cv2.imread(os.path.join(work, 'images', name)), cv2.COLOR_BGR2RGB)
+        return cache[name]
+
+    L = np.asarray(layout_poly, float)
+    ccw = np.sum(L[:, 0] * np.roll(L[:, 1], -1) - np.roll(L[:, 0], -1) * L[:, 1]) > 0
+    out = []
+    H = ceil - floor
+
+    def tex_mesh(name, V, F, UV, img):
+        vis = trimesh.visual.TextureVisuals(uv=UV, image=Image.fromarray(img))
+        m = trimesh.Trimesh(V, F, visual=vis, process=False)
+        out.append((name, m))
+
+    # walls
+    for i, (a, b) in enumerate(zip(L, np.roll(L, -1, 0))):
+        d = b - a
+        Lw = float(np.hypot(*d))
+        if Lw < 0.05:
+            continue
+        u = np.array([d[0], 0, d[1]]) / Lw
+        nrm2 = np.array([-d[1], d[0]]) if ccw else np.array([d[1], -d[0]])
+        N = np.array([nrm2[0], 0, nrm2[1]]) / Lw
+        w = min(MAX_SIDE, max(2, int(round(Lw * RES))))
+        h = min(MAX_SIDE, max(2, int(round(H * RES))))
+        su = (np.arange(w) + 0.5) / w * Lw
+        sv = (np.arange(h) + 0.5) / h * H
+        O = np.array([a[0], floor, a[1]])
+        P = O + su[None, :, None] * u + (ceil - floor - sv)[:, None, None] * np.array([0, 1.0, 0])  # row 0 = top
+        off = (wall_offsets or {}).get(i)
+        tol = 0.08 + (abs(off) if off is not None else 0.2)
+        img, mask = _paint(P, N, frames, depths, images, size, tol)
+        img = _fill(img, mask)
+        A = np.array([a[0], floor, a[1]])
+        B = np.array([b[0], floor, b[1]])
+        V = np.array([A, B, B + [0, H, 0], A + [0, H, 0]])
+        UV = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)
+        # front face toward the room: (B-A) x up points to -N for a CCW-from-room winding check
+        F = np.array([[0, 1, 2], [0, 2, 3]])
+        if np.dot(np.cross(V[1] - V[0], V[2] - V[0]), N) < 0:
+            F = F[:, ::-1]
+        tex_mesh(f'structure_wall{i}', V, F, UV, img)
+        log(f'  wall {i}: {Lw:.2f} m, {mask.mean() * 100:.0f} % seen')
+    # floor + ceiling
+    x0, z0 = L.min(0)
+    x1, z1 = L.max(0)
+    w = min(MAX_SIDE, max(2, int(round((x1 - x0) * RES))))
+    h = min(MAX_SIDE, max(2, int(round((z1 - z0) * RES))))
+    xs = x0 + (np.arange(w) + 0.5) / w * (x1 - x0)
+    zs = z0 + (np.arange(h) + 0.5) / h * (z1 - z0)
+    T = _ear_clip(L)
+    for name, y, N in (('structure_floor', floor, np.array([0, 1.0, 0])), ('structure_ceiling', ceil, np.array([0, -1.0, 0]))):
+        P = np.stack(np.broadcast_arrays(xs[None, :], np.full((h, w), y), zs[:, None]), -1)  # row r = z
+        img, mask = _paint(P, N, frames, depths, images, size, 0.08)
+        img = _fill(img, mask)
+        V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
+        UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]
+        F = T.copy()
+        if np.dot(np.cross(V[F[0, 1]] - V[F[0, 0]], V[F[0, 2]] - V[F[0, 0]]), N) < 0:
+            F = F[:, ::-1]
+        tex_mesh(name, V, F, UV, img[::-1] if False else img)
+        log(f'  {name[10:]}: {mask.mean() * 100:.0f} % seen')
+    return out
