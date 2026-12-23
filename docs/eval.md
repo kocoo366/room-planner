@@ -22,7 +22,7 @@ Setup:
 - Targets (reference): VP01 >= 0.85 gave 0.848 (just below). Unseen mean >= 0.6 gave 0.752 (0.725 strict), so it is met.
 - Unseen side views (VP03/VP04, 0.69-0.71) score lowest. These are the sides the single input photo hides, and the shape there is the model's guess.
 - Generation takes about 5 min per object on a free T4 (1024_cascade, including lazy model loads).
-- **12/23: the service now runs TRELLIS 512 on the home laptop (Colab 1024 = backup only), so Q1 is re-run at 512 (`generate --local`, worker/README) and reported next to these 1024 numbers. Pending.**
+- **12/23: the service now runs TRELLIS 512 on the home laptop (Colab 1024 = backup only), so Q1 is re-run at 512 (`generate --local`, worker/README) and reported next to these 1024 numbers. Deferred until after the development tasks (user, 12/23); the script is ready.**
 - Per-object values: Drive `room-planner/q1_out/q1.json`. Overlays: `q1_out/sheets/` (green = overlap, red = missed, blue = extra).
 
 ## Q2 Room dimensions vs tape / laser
