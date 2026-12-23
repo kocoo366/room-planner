@@ -489,3 +489,17 @@ button.card.furn:active { transform: scale(0.98); }
 
 /* a delete button inside a toolbar stays quiet (red text, outline); the filled red is for confirming */
 .btn.ghost.danger { background: transparent; color: var(--red); box-shadow: inset 0 0 0 1px var(--sep); }
+
+/* step 3: finished view (same page as step 2, editing tools hidden) */
+.room-root.viewing .edit-only, .room-root:not(.viewing) .view-only { display: none !important; }
+.done-title { margin: var(--sp-1) 0 var(--sp-2); font-size: 22px; }
+.done-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.done-list li { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2); border-radius: var(--r-m); background: var(--bg-2); font-size: 15px; }
+.done-list img, .done-list .ph { flex: none; width: 48px; height: 48px; object-fit: contain; border-radius: var(--r-s); background: #000; }
+.done-list small { color: var(--label-2); }
+.done-list .grow { flex: 1; min-width: 0; }
+
+.warn-fold summary { padding: var(--sp-1) 0; color: var(--yellow); font-size: 14px; }
+@media (max-width: 600px) {
+  .seg button { gap: var(--sp-1); padding: 0 var(--sp-2); font-size: 14px; white-space: nowrap; }
+}

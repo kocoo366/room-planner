@@ -9,7 +9,7 @@ import { openFurnitureDetail } from '../furniture/detail';
 import { h, pager } from './dom';
 
 export interface HomeNav {
-  openRoom: (id: string, step: 'shape' | 'place', layoutId?: string) => void;
+  openRoom: (id: string, step: 'shape' | 'place' | 'done', layoutId?: string) => void;
   newRoom: () => void;
   addFurniture: () => void;
 }
@@ -139,12 +139,13 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   root.replaceChildren(
     making,
     selBar,
+    // finished work first (12/23 user)
+    h('div', { class: 'sec-head' }, h('h2', {}, '배치한 방')),
+    layoutsGrid, layoutsPager,
     h('div', { class: 'sec-head' }, h('h2', {}, '내 공간'),
       h('div', { class: 'sec-btns' }, sortPick, selBtns[0], h('button', { type: 'button', class: 'btn primary', onclick: nav.newRoom }, '+ 새 방'))),
     roomsGrid, roomsPager,
     spotsBox,
-    h('div', { class: 'sec-head' }, h('h2', {}, '배치한 방')),
-    layoutsGrid, layoutsPager,
     h('div', { class: 'sec-head' }, h('h2', {}, '내 가구'),
       h('div', { class: 'sec-btns' }, selBtns[1], h('button', { type: 'button', class: 'btn', onclick: nav.addFurniture }, '+ 가구 추가'))),
     furnGrid, furnPager,
@@ -187,7 +188,7 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
       const f = lastFurn.find((x) => x.id === it.furniture_id);
       return f ? footprint(f.dims_m.w, f.dims_m.d, it.position[0], it.position[2], it.rotation_y_deg) : null;
     }).filter((x): x is [number, number][] => !!x);
-    const open = () => nav.openRoom(l.room_id, 'place', l.id);
+    const open = () => nav.openRoom(l.room_id, 'done', l.id);
     return h('article', { class: 'card' },
       h('button', { type: 'button', class: 'card-hit', 'aria-label': `${l.name ?? '배치'} 열기`, onclick: open }, planThumb(r.room, fps)),
       h('div', { class: 'card-body' },
@@ -196,7 +197,8 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
           h('dt', {}, '방'), h('dd', {}, r.name ?? '이름 없는 방'),
           h('dt', {}, '가구'), h('dd', {}, `${l.scene.items.length}개`),
           h('dt', {}, '저장'), h('dd', {}, when(l.updated_at))),
-        h('div', { class: 'card-actions' }, h('button', { type: 'button', class: 'btn primary', onclick: open }, '배치 열기 →'))));
+        h('div', { class: 'card-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => nav.openRoom(l.room_id, 'place', l.id) }, '고치기'),
+          h('button', { type: 'button', class: 'btn primary', onclick: open }, '완성 보기 →'))));
   }
 
   function furnCard(f: FurnitureRow) {

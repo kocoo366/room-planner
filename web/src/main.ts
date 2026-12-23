@@ -53,6 +53,8 @@ const toolsMenu = document.getElementById('tools') as HTMLDetailsElement;
 document.addEventListener('click', (e) => { if (toolsMenu.open && !toolsMenu.contains(e.target as Node)) toolsMenu.open = false; });
 const layoutEditor = mountLayoutEditor(document.getElementById('view')!, undefined, {
   onAddFurniture: () => go(`#furniture/${lastRoom ?? ''}`),
+  onDone: (roomId, layoutId) => go(`#room/${roomId}/done/${layoutId}`),
+  onEdit: (roomId, layoutId) => go(`#room/${roomId}/place${layoutId ? `/${layoutId}` : ''}`),
 });
 const roomEditor = mountRoomEditor(document.getElementById('roomedit')!, {
   onRoom: (row) => { lastRoom = row.id; history.replaceState(null, '', `#room/${row.id}/shape`); crumb.textContent = row.name ?? '방'; },
@@ -66,7 +68,8 @@ const steps = Array.from(document.querySelectorAll<HTMLButtonElement>('#steps bu
 document.getElementById('brand')!.onclick = () => go('#start');
 let backTo = '#home';
 back.onclick = () => go(backTo);
-steps.forEach((b) => (b.onclick = () => lastRoom && go(`#room/${lastRoom}/${b.dataset.step}`)));
+steps.forEach((b) => (b.onclick = () => lastRoom && go(`#room/${lastRoom}/${b.dataset.step}${b.dataset.step !== 'shape' && lastLayout ? `/${lastLayout}` : ''}`)));
+let lastLayout: string | null = null;
 
 async function roomName(id: string) {
   try {
@@ -83,14 +86,16 @@ function route() {
   backTo = '#home';
   crumb.textContent = '';
   document.body.classList.remove('in-room');
-  if (page === 'room' && id && (step === 'shape' || step === 'place')) {
-    show = step;
+  if (page === 'room' && id && (step === 'shape' || step === 'place' || step === 'done')) {
+    show = step === 'shape' ? 'shape' : 'place'; // step 3 = the place page in view-only mode
+    if (lastRoom !== id) lastLayout = null;
     lastRoom = id;
+    if (layoutId) lastLayout = layoutId;
     document.body.classList.add('in-room');
     steps.forEach((b) => b.classList.toggle('on', b.dataset.step === step));
     roomName(id).then((n) => { if (lastRoom === id) crumb.textContent = n; });
     if (step === 'shape') roomEditor.open(id);
-    else layoutEditor.open(id, layoutId);
+    else layoutEditor.open(id, layoutId, step === 'done');
   } else if (page === 'new') {
     show = 'new';
     crumb.textContent = '새 방 만들기';
