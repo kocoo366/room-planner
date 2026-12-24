@@ -118,6 +118,13 @@ def main():
             'room_box': [[float(xs.min()), 0, float(zs.min())], [float(xs.max()), ceil, float(zs.max())]],
             'kept_box_p1_p99': [np.percentile(Q[keep], 1, 0).round(2).tolist(), np.percentile(Q[keep], 99, 0).round(2).tolist()] if keep.any() else None,
             'source': os.path.basename(a.ply), 'layout_room': a.layout_room}
+    # floor check (12/25: furniture looked a bit afloat in the 3DGS view): where is the splat floor in the room
+    # frame? densest height among splats inside the room, away from the walls, within -0.3 .. 0.3 m
+    fl = inside(poly, Q[:, 0], Q[:, 2]) & ~near_edges(poly, Q[:, 0], Q[:, 2], 0.3) & (np.abs(Q[:, 1]) < 0.3)
+    if fl.sum() > 1000:
+        hist, edges = np.histogram(Q[fl, 1], bins=60, range=(-0.3, 0.3))
+        info['floor_peak_m'] = round(float((edges[hist.argmax()] + edges[hist.argmax() + 1]) / 2), 3)
+        info['floor_splats'] = int(fl.sum())
     print(json.dumps(info, ensure_ascii=False))
     if a.check_only:
         return

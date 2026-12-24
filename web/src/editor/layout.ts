@@ -9,7 +9,7 @@ import { outputUrl } from '../api/client';
 import { listRooms, type RoomRow } from '../api/rooms';
 import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
 import { wallEnds, wallLength } from '../room/model';
-import { downloadUrl, exportGLB, safeName } from './export';
+import { downloadModelPng, exportGLB, safeName } from './export';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, setShellFade, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { AISLE_MIN, checkLayout, footprint, pointInPolygon, type Warning } from './geom';
@@ -686,7 +686,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       dl.onclick = (ev: Event) => {
         ev.stopPropagation();
         if (!f.glb_path) return;
-        downloadUrl(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`).catch((e) => (status.textContent = e.message));
+        downloadModelPng(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`).catch((e) => (status.textContent = e.message));
       };
       catalog.append(h('div', { class: 'cat-row' }, h('button', {
         type: 'button', class: 'cat-item',
