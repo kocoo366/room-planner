@@ -81,6 +81,9 @@ export interface CheckItem {
   key: string;
   fp: P[];
   aisle: boolean; // false for chairs (they sit close to desks on purpose)
+  /** 'chair' / 'under' (table, desk): a chair tucked under a table or desk is not an overlap (12/25 test:
+   *  a meeting table with 8 chairs gave 8 red warnings) */
+  tuck?: 'chair' | 'under';
 }
 export interface Warning {
   kind: 'outside' | 'overlap' | 'aisle';
@@ -109,7 +112,8 @@ export function checkLayout(room: P[], items: CheckItem[]): Warning[] {
     for (let j = i + 1; j < items.length; j++) {
       const A = items[i];
       const B = items[j];
-      if (convexOverlap(A.fp, B.fp)) {
+      const tucked = (A.tuck === 'chair' && B.tuck === 'under') || (A.tuck === 'under' && B.tuck === 'chair');
+      if (!tucked && convexOverlap(A.fp, B.fp)) {
         out.push({ kind: 'overlap', a: A.key, b: B.key });
         continue;
       }

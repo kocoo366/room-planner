@@ -172,7 +172,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   renderer.domElement.addEventListener('pointercancel', up);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  if (import.meta.env.DEV) (window as unknown as { __view: unknown }).__view = { camera, controls, render: () => renderer.render(scene, camera) }; // dev-only probes
+  if (import.meta.env.DEV) (window as unknown as { __view: unknown }).__view = { camera, controls, render: () => renderer.render(scene, camera), state: () => ({ placed: placed.length, selected: !!selected, dirty, inside, gsOn, mesh: !!meshGroup, loop: gsOn, room: room?.id ?? null, layout: layout?.id ?? null, warnings: warnings.length, sceneObjects: scene.children.length }) }; // dev-only probes
   controls.maxPolarAngle = Math.PI / 2 - 0.05; // stay above the floor
   controls.addEventListener('change', render);
 
@@ -312,7 +312,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       controls.update();
     }
     gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
-    if (gsObj) gsObj.visible = on;
+    // out of the scene, not just invisible: Spark kept drawing a hidden SplatMesh (12/25 test: [메시로 보기] still
+    // showed the splats)
+    // the SparkRenderer too: it keeps drawing its last accumulated splats until its next update
+    for (const o of [gsObj, gsSpark]) if (o) { o.visible = on; if (on) scene.add(o); else scene.remove(o); }
     // splats are fine detail: full device resolution while they show (the viewer caps it at 1.5 for weak tablets)
     renderer.setPixelRatio(on ? Math.min(window.devicePixelRatio, 2) : Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(view.clientWidth, view.clientHeight, false);
@@ -321,7 +324,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     if (on) { bgSaved ??= scene.background; scene.background = new THREE.Color(0xd9dde2); }
     else if (bgSaved) { scene.background = bgSaved; bgSaved = null; }
     // splats are sorted every frame: run a loop while they are shown, back to on-demand rendering after
-    renderer.setAnimationLoop(on ? render : null);
+    // (skipped while the page is hidden: home screen etc.)
+    renderer.setAnimationLoop(on ? () => { if (root.offsetParent !== null) render(); } : null);
     if (inside) { setInside(true); rebuildShell(); }
     render();
   }
@@ -592,7 +596,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   // ---------- checks ----------
   function recheck() {
     if (!room) return;
-    warnings = checkLayout(room.room.floor_polygon, placed.map((p) => ({ key: p.key, fp: footprint(p.f.dims_m.w, p.f.dims_m.d, p.x, p.z, p.deg), aisle: p.f.category !== 'chair' })));
+    warnings = checkLayout(room.room.floor_polygon, placed.map((p) => ({ key: p.key, fp: footprint(p.f.dims_m.w, p.f.dims_m.d, p.x, p.z, p.deg), aisle: p.f.category !== 'chair',
+      tuck: p.f.category === 'chair' ? 'chair' as const : p.f.category === 'table' || p.f.category === 'desk' ? 'under' as const : undefined })));
     for (const p of placed) {
       const fp = footprint(p.f.dims_m.w, p.f.dims_m.d, p.x, p.z, p.deg);
       p.outline.geometry.setFromPoints(fp.map(([x, z]) => new THREE.Vector3(x, 0.01, z)));
@@ -927,6 +932,11 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   async function refresh() {
     if (dirty && (!want || want === room?.id)) { // keep unsaved work when coming back to the same room
       want = null;
+      // 12/25 test: the finished view (or another saved layout of this room picked on home) showed the unsaved
+      // edits as if final -> say so; the edits stay until saved or the page is left
+      const other = wantLayout && wantLayout !== layout?.id;
+      wantLayout = null;
+      if (viewing || other) status.textContent = `저장하지 않은 변경이 있는 배치를 보여 주고 있어요${other ? ' (고른 배치 대신)' : ''}. [← 가구 배치 고치기]에서 [저장]하세요.`;
       try {
         furniture = await listFurniture();
         renderCatalog();
