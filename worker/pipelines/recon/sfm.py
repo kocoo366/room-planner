@@ -53,6 +53,45 @@ def extract_frames(ffmpeg: str, video: str, out: str, fps: float, width: int, lo
     return keep
 
 
+def extract_frames_insv(sdk_exe: str, ffprobe: str, insv: str, out: str, fps: float, width: int, log) -> list[str]:
+    """12/25: frames straight from the camera file (.insv) with the Insta360 MediaSDK (outside the repo, see
+    worker/README): no Insta360 Studio export. The SDK stitches only the frames we ask for (every rate/fps-th) and
+    writes <index>.jpg; renamed to v%04d.jpg so the rest is the same as the MP4 path (extract_frames)."""
+    os.makedirs(out, exist_ok=True)
+    if not any(n.endswith('.jpg') for n in os.listdir(out)):
+        r = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'stream=r_frame_rate,nb_frames:format=duration', '-of', 'json', insv],
+                           capture_output=True, text=True, check=True)
+        info = json.loads(r.stdout)
+        num, den = (info['streams'][0]['r_frame_rate'] + '/1').split('/')[:2]
+        rate = float(num) / float(den)
+        n = int(info['streams'][0].get('nb_frames') or 0) or int(float(info['format']['duration']) * rate)
+        step = max(1, round(rate / fps))
+        idx = list(range(0, n - 1, step))
+        inputs = [insv]
+        twin = insv.replace('_00_', '_10_')  # cameras that write one file per lens
+        if twin != insv and os.path.exists(twin):
+            inputs.append(twin)
+        tmp = os.path.join(out, 'sdk')
+        os.makedirs(tmp, exist_ok=True)
+        base = [sdk_exe, '-inputs', *inputs, '-image_sequence_dir', tmp, '-image_type', 'jpg',
+                '-export_frame_index', '-'.join(map(str, idx)), '-stitch_type', 'template', '-output_size', f'{width}x{width // 2}']
+        log.write(f'$ {" ".join(base)[:300]}\n'); log.flush()
+        t = time.time()
+        p = subprocess.run(base, cwd=os.path.dirname(sdk_exe), stdout=log, stderr=subprocess.STDOUT)
+        got = [f for f in os.listdir(tmp) if f.endswith('.jpg')]
+        if p.returncode != 0 or len(got) < 0.9 * len(idx):  # no NVIDIA GPU or driver: CPU
+            p = subprocess.run(base + ['-disable_cuda'], cwd=os.path.dirname(sdk_exe), stdout=log, stderr=subprocess.STDOUT)
+            got = [f for f in os.listdir(tmp) if f.endswith('.jpg')]
+        if len(got) < 0.9 * len(idx):
+            raise RuntimeError(f'MediaSDK gave {len(got)} of {len(idx)} frames (see recon.log); use the MP4 path (--video)')
+        for k, f in enumerate(sorted(got, key=lambda f: int(os.path.splitext(f)[0]))):
+            os.replace(os.path.join(tmp, f), os.path.join(out, f'v{k + 1:04d}.jpg'))
+        os.rmdir(tmp)
+        print(f' MediaSDK {len(got)} frames, {time.time() - t:.0f} s', flush=True)
+    return extract_frames('', '', out, fps, width, log)  # frames exist: only the blur check
+
+
 def write_faces(frame_paths: dict[str, str], img_dir: str, size: int):
     for name, path in frame_paths.items():
         if os.path.exists(os.path.join(img_dir, 'f4', name + '.jpg')):

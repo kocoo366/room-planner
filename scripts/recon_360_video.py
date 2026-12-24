@@ -61,7 +61,9 @@ def upload_mesh(work, res, layout_id, tag):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tag', required=True)
-    ap.add_argument('--video', required=True)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument('--video', help='stitched 2:1 ERP MP4 (Insta360 Studio export)')
+    src.add_argument('--insv', help='camera file .insv: frames stitched by the Insta360 MediaSDK (12/25, no Studio export)')
     ap.add_argument('--spots', nargs='*', default=[])
     ap.add_argument('--rooms', nargs='*', default=[], help='room id per spot (same order), to compare/align')
     ap.add_argument('--mesh', action='store_true', help='room mesh: per-face depth + TSDF fusion -> <work>/mesh.glb (needs --rooms)')
@@ -96,7 +98,13 @@ def main():
     print(f'COLMAP GPU: {gpu}', flush=True)
 
     frames_dir = os.path.join(work, 'frames')
-    video = sfm.extract_frames(ffmpeg, a.video, frames_dir, a.fps, 3072, log)
+    if a.insv:
+        sdk = os.environ.get('INSTA360_SDK_EXE', f'{EXT}/insta360-sdk/MediaSDK/bin/MediaSDKTest.exe')
+        if not os.path.exists(sdk):
+            sys.exit(f'missing {sdk}: unzip the MediaSDK there (worker/README) or set INSTA360_SDK_EXE, or use --video')
+        video = sfm.extract_frames_insv(sdk, ffmpeg.replace('ffmpeg.exe', 'ffprobe.exe'), a.insv, frames_dir, a.fps, 3072, log)
+    else:
+        video = sfm.extract_frames(ffmpeg, a.video, frames_dir, a.fps, 3072, log)
     print(f'frames: {len(video)} sharp ({time.time() - t0:.0f} s)', flush=True)
     spot_names = [f's{os.path.splitext(os.path.basename(p))[0].split("_")[-1]}' for p in a.spots]
     paths = {os.path.splitext(n)[0]: os.path.join(frames_dir, n) for n in video}
@@ -115,7 +123,7 @@ def main():
           f', times {rec["times"]} ({time.time() - t0:.0f} s)', flush=True)
 
     res = align.solve(poses, sfm.read_points(rec['model_txt']), vids, spot_names, a.tripod, a.rooms)
-    res.update({'video': os.path.basename(a.video), 'frames': len(vids), 'frames_registered': reg_v,
+    res.update({'video': os.path.basename(a.video or a.insv), 'source': 'insv' if a.insv else 'mp4', 'frames': len(vids), 'frames_registered': reg_v,
                 'spots_registered': reg_s, 'models': rec['models'], 'times': rec['times'],
                 'seconds': round(time.time() - t0)})
     with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
