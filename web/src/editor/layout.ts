@@ -12,6 +12,7 @@ import { wallEnds, wallLength } from '../room/model';
 import { downloadModelPng, exportGLB, safeName } from './export';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, setShellFade, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
+import { groundModel } from '../furniture/ground';
 import { AISLE_MIN, checkLayout, footprint, pointInPolygon, type Warning } from './geom';
 
 const GRID = 0.05;
@@ -548,6 +549,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
             mat.needsUpdate = true;
           }
         });
+        groundModel(g.scene, f.category !== 'other'); // legs on the floor (12/25: uneven generated legs / a stray low bit)
         // remember the GLB's own size: dims_m may be edited later (12/23) -> stretched per axis to the new box
         const sz = new THREE.Box3().setFromObject(g.scene).getSize(new THREE.Vector3());
         g.scene.userData.size = sz;
@@ -747,7 +749,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       dl.onclick = (ev: Event) => {
         ev.stopPropagation();
         if (!f.glb_path) return;
-        downloadModelPng(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`).catch((e) => (status.textContent = e.message));
+        downloadModelPng(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`, f.category !== 'other').catch((e) => (status.textContent = e.message));
       };
       catalog.append(h('div', { class: 'cat-row' }, h('button', {
         type: 'button', class: 'cat-item',

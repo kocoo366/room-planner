@@ -21,7 +21,7 @@ export function openFurnitureDetail(f: FurnitureRow, onSaved: (row: FurnitureRow
       `처음 크기로 (${cm(gen.w)}×${cm(gen.d)}×${cm(gen.h)})`)
     : '';
   const dl = h('button', { type: 'button', class: 'btn' }, '3D 파일 내려받기 (GLB)');
-  dl.onclick = () => { if (f.glb_path) downloadModelPng(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`).catch((e) => (status.textContent = e.message)); };
+  dl.onclick = () => { if (f.glb_path) downloadModelPng(outputUrl(f.glb_path), `${safeName(f.name || catLabel(f.category))}.glb`, f.category !== 'other').catch((e) => (status.textContent = e.message)); };
 
   const close = sheet(f.name || catLabel(f.category), h('div', { class: 'fd' },
     f.thumb_path ? h('img', { class: 'fd-img', src: outputUrl(f.thumb_path), alt: '' }) : h('div', { class: 'fd-img' }),

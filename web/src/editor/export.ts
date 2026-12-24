@@ -57,9 +57,11 @@ function cleanCopy(src: THREE.Object3D): THREE.Object3D {
 }
 
 /** One stored model (furniture model.glb) as a GLB that opens everywhere: textures re-written as PNG. */
-export async function downloadModelPng(url: string, filename: string): Promise<void> {
+export async function downloadModelPng(url: string, filename: string, stretchLegs = true): Promise<void> {
   const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
   const g = await new GLTFLoader().loadAsync(url);
+  const { groundModel } = await import('../furniture/ground');
+  groundModel(g.scene, stretchLegs); // same legs-on-the-floor fix as in the layout view
   await exportGLB([g.scene], filename);
 }
 
