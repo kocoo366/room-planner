@@ -47,11 +47,11 @@ def main():
         with open(os.path.join(sog_dir, f), 'rb') as fh:
             sb.storage.from_('outputs').upload(f'{a.layout_room}/splat/{f}', fh.read(), {'content-type': mime, 'upsert': 'true'})
         print(f'  {f} {sizes[f]:.2f} MB')
-    key = f'{a.layout_room}/splat/meta.json'
+    key = f'{a.layout_room}/splat/' + ('splat.spz' if a.spz else 'meta.json')
     res = json.load(open(os.path.join(work, 'result_global.json'), encoding='utf-8'))
     # 3DGS is sharp only near the video path: the web walks at this height while splats show (12/24)
     view_h = res.get('video_camera_height_m')
-    splat = {'path': f'outputs/{key}', 'format': 'sog-unbundled', 'view_height_m': view_h, 'mb': round(mb, 2), 'splats': info['kept'], 'matrix': info['matrix'],
+    splat = {'path': f'outputs/{key}', 'format': 'spz' if a.spz else 'sog-unbundled', 'view_height_m': view_h, 'mb': round(mb, 2), 'splats': info['kept'], 'matrix': info['matrix'],
              'frame': 'room', 'source': f"brush:{info['source']}", 'tag': a.tag, 'made': time.strftime('%Y-%m-%d %H:%M')}
     row = sb.table('rooms').select('room').eq('id', a.layout_room).single().execute().data
     sb.table('rooms').update({'room': {**row['room'], 'splat': splat}}).eq('id', a.layout_room).execute()
