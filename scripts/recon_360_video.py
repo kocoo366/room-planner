@@ -14,12 +14,48 @@ import os
 import sys
 import time
 
+import numpy as np
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'worker'))
 from pipelines.recon import align, sfm  # noqa: E402
 from pipelines.recon import mesh as mesh_mod  # noqa: E402
 from pipelines.recon import split as split_mod  # noqa: E402
 
 EXT = 'C:/dev/_ext'
+
+
+MESH_MAX_MB = 15.0  # section 3 exception: room mesh GLB <= 15 MB in outputs
+
+
+def upload_mesh(work, res, layout_id, tag):
+    """room_split.glb (mesh frame = reference spot plan) -> the layout room's plan, floor at y 0 ->
+    outputs/<layout room>/mesh.glb + room.mesh (contract addition 12/24). Nodes: structure_* (empty room,
+    photo textures) and contents (existing furniture) so the web can hide the furniture."""
+    import trimesh
+    ref_id = res['spots'][res['reference_spot']]['room_id']
+    rooms = align.fetch_rooms([layout_id, ref_id])
+    layout = rooms[layout_id]
+    scene = trimesh.load(os.path.join(work, 'room_split.glb'))
+    floor = float(res.get('split', {}).get('floor_y', 0.0))
+    for g in scene.geometry.values():
+        V = np.asarray(g.vertices, float).copy()
+        V[:, [0, 2]] = split_mod.mesh_to_layout_frame(V[:, [0, 2]], layout, ref_id, rooms[ref_id])
+        V[:, 1] -= floor
+        g.vertices = V
+    out = os.path.join(work, 'mesh_upload.glb')
+    scene.export(out)
+    mb = os.path.getsize(out) / 1e6
+    if mb > MESH_MAX_MB:
+        raise RuntimeError(f'mesh {mb:.1f} MB > {MESH_MAX_MB} MB')
+    key = f'{layout_id}/mesh.glb'
+    sb = align._client(service=True)
+    with open(out, 'rb') as fh:
+        sb.storage.from_('outputs').upload(key, fh.read(), {'content-type': 'model/gltf-binary', 'upsert': 'true'})
+    mesh = {'path': f'outputs/{key}', 'mb': round(mb, 2), 'frame': 'room', 'source': 'recon_split', 'tag': tag,
+            'nodes': {'structure': 'structure*', 'contents': 'contents'}, 'made': time.strftime('%Y-%m-%d %H:%M')}
+    row = sb.table('rooms').select('room').eq('id', layout_id).single().execute().data
+    sb.table('rooms').update({'room': {**row['room'], 'mesh': mesh}}).eq('id', layout_id).execute()
+    return mesh
 
 
 def main():
@@ -35,6 +71,7 @@ def main():
     ap.add_argument('--layout-room', default='', help='room id of the checked 360 layout (merged room): its outline decides the walls of --split')
     ap.add_argument('--empty-panos', default='', help='folder with <photo>_empty.jpg from scripts/defurnish_pano.py: --split textures the room from them')
     ap.add_argument('--layout-json', default='', help='test: JSON [[x, z], ...] outline in the mesh frame that replaces the --layout-room outline (nothing is saved to the room)')
+    ap.add_argument('--upload-mesh', action='store_true', help='after --split: room_split.glb in the --layout-room plan -> outputs/<room>/mesh.glb + room.mesh (<= 15 MB)')
     ap.add_argument('--publish', action='store_true', help='write each spot pose into its room (room.recon_pose) for the merge screen; needs --rooms')
     ap.add_argument('--fps', type=float, default=3.0)
     ap.add_argument('--face', type=int, default=768)
@@ -126,6 +163,10 @@ def main():
         print('split', json.dumps({k: v for k, v in sr.items() if k != 'walls'}, ensure_ascii=False))
         with open(os.path.join(work, f'result_{a.mapper}.json' if a.mapper != 'incremental' else 'result.json'), 'w', encoding='utf-8') as fh:
             json.dump(res, fh, ensure_ascii=False, indent=1)
+    if a.upload_mesh:
+        if not (a.split and a.layout_room) or a.layout_json:
+            sys.exit('--upload-mesh needs --split and --layout-room (and no --layout-json test outline)')
+        print('uploaded', json.dumps(upload_mesh(work, res, a.layout_room, a.tag), ensure_ascii=False))
     if a.publish:
         ids = align.publish(res, a.tag)
         print(f'published recon_pose to {len(ids)} room(s): {ids}' if ids else 'nothing published (no --rooms / no reference spot)')

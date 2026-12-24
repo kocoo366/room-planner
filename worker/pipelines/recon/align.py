@@ -5,6 +5,7 @@ lon grows to the right. Rig (cubemap.py): lon = atan2(x, z), so "right" of forwa
 """
 import math
 import os
+import time
 
 import numpy as np
 
@@ -17,7 +18,8 @@ def _wrap(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
-def _client():
+def _client(service=False):
+    """service=True: the service key from worker/.env first (storage writes to outputs need it; anon may not)."""
     root = os.path.join(os.path.dirname(__file__), '..', '..', '..')
     env = {}
     # web/.env (dev PC) or worker/.env (laptop worker); values are only passed to the client, never printed
@@ -28,7 +30,8 @@ def _client():
                     k, v = line.strip().split('=', 1)
                     env.setdefault(k, v.strip('"\''))
     url = env.get('VITE_SUPABASE_URL') or env.get('SUPABASE_URL')
-    key = env.get('VITE_SUPABASE_ANON_KEY') or env.get('SUPABASE_SERVICE_KEY')
+    key = (env.get('SUPABASE_SERVICE_KEY') or env.get('VITE_SUPABASE_ANON_KEY')) if service else \
+        (env.get('VITE_SUPABASE_ANON_KEY') or env.get('SUPABASE_SERVICE_KEY'))
     if not (url and key):
         return None
     from supabase import create_client
@@ -187,6 +190,18 @@ def solve(poses: dict, points: np.ndarray, video: list[str], spots: list[str], t
     return out
 
 
+def room_check(room: dict) -> dict:
+    """What a recon_pose depends on (12/24): outline size and corner count, camera position and heading. The web
+    merge (merge.ts reconKnown) compares it with the room as it is now (2 cm / 0.01) and falls back to the photo
+    match / walls when the room was edited or re-read after the pose was published."""
+    P = np.asarray(room['floor_polygon'], float)
+    t = room.get('texture') or {}
+    c = t.get('camera_position') or [0, 0, 0]
+    return {'n': int(len(P)), 'size': [round(float(v), 3) for v in P.max(0) - P.min(0)],
+            'cam': [round(float(c[0]), 3), round(float(c[2]), 3)],
+            'fwd': [round(float(v), 4) for v in (t.get('pano_forward') or [0, -1])]}
+
+
 def publish(res: dict, tag: str) -> list[str]:
     """Write each registered spot's pose into its room (room.recon_pose, contract addition 12/23) so the web merge
     starts from it. Relative to the reference spot's room, same convention as the merge (k quarter turns, dx/dz)."""
@@ -217,6 +232,8 @@ def publish(res: dict, tag: str) -> list[str]:
                 'dz': 0.0 if s == ref_spot else v['dz'], 'turn_residual_deg': v['turn_residual_deg'],
                 'scale_m_per_unit': res['scale_m_per_unit']}
         row = sb.table('rooms').select('room').eq('id', v['room_id']).single().execute().data
+        pose['room_check'] = room_check(row['room'])  # the merge ignores the pose once the room was edited
+        pose['published_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
         room = {**row['room'], 'recon_pose': pose}
         sb.table('rooms').update({'room': room}).eq('id', v['room_id']).execute()
         done.append(v['room_id'])

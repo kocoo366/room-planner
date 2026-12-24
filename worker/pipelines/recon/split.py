@@ -75,6 +75,24 @@ def layout_in_mesh_frame(layout: dict, ref_room_id: str, ref_room: dict):
     return q + cr
 
 
+def mesh_to_layout_frame(xz, layout: dict, ref_room_id: str, ref_room: dict):
+    """Inverse of layout_in_mesh_frame: plan points (x, z) of the mesh frame -> the layout room's own plan."""
+    xz = np.asarray(xz, float)
+    mf = layout.get('merged_from') or []
+    cr = np.asarray(ref_room['texture']['camera_position'], float)[[0, 2]]
+    if not mf:
+        return xz
+    i = next((j for j, m in enumerate(mf) if m['room_id'] == ref_room_id), None)
+    pans = layout.get('texture', {}).get('panoramas') or []
+    if i is None or i >= len(pans):
+        raise RuntimeError('the layout room does not contain the reference spot')
+    cm = np.asarray(pans[i]['camera_position'], float)[[0, 2]]
+    q = xz - cr
+    for _ in range(int(mf[i]['k']) % 4):  # undo the (4 - k) turns of layout_in_mesh_frame
+        q = np.stack([-q[:, 1], q[:, 0]], 1)
+    return q + cm
+
+
 def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None, photos=None) -> dict:
     """photos = (work, model_txt, plan_from_sfm): with layout_poly, texture the structure from the video frames."""
     import trimesh

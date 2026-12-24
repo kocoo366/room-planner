@@ -254,11 +254,36 @@ export type KnownPose = { k: number; dx: number; dz: number };
  * room: k / dx / dz relative to ref_room_id, same convention as KnownPose). Re-expressed relative to spots[0]
  * (which the merge keeps fixed); null where a spot has none or belongs to another reconstruction.
  */
-export type ReconPose = KnownPose & { ref_room_id: string; source: 'video_sfm'; tag?: string; turn_residual_deg?: number; path?: Vec2[] };
+export type RoomCheck = { n: number; size: Vec2; cam: Vec2; fwd: Vec2 };
+export type ReconPose = KnownPose & { ref_room_id: string; source: 'video_sfm'; tag?: string; turn_residual_deg?: number; path?: Vec2[]; room_check?: RoomCheck };
+
+/**
+ * A recon_pose is only valid for the room as it was when it was published (12/24: worker align.room_check). If the
+ * outline, camera position or heading changed since (room edited, re-read with another shape), the pose is ignored
+ * and the merge falls back to the photo match / walls. Poses published before 12/24 carry no check and are kept.
+ */
+export function reconPoseValid(room: RoomJson, p: ReconPose): boolean {
+  const c = p.room_check;
+  if (!c) return true;
+  const P = room.floor_polygon;
+  const xs = P.map((q) => q[0]);
+  const zs = P.map((q) => q[1]);
+  const cam = room.texture?.camera_position ?? [0, 0, 0];
+  const fwd = room.texture?.pano_forward ?? [0, -1];
+  const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+  return P.length === c.n
+    && near(Math.max(...xs) - Math.min(...xs), c.size[0], 0.02) && near(Math.max(...zs) - Math.min(...zs), c.size[1], 0.02)
+    && near(cam[0], c.cam[0], 0.02) && near(cam[2], c.cam[1], 0.02)
+    && near(fwd[0], c.fwd[0], 0.01) && near(fwd[1], c.fwd[1], 0.01);
+}
+const reconPoseOf = (s: Spot): ReconPose | null => {
+  const p = (s.room as RoomJson & { recon_pose?: ReconPose }).recon_pose ?? null;
+  return p && reconPoseValid(s.room, p) ? p : null;
+};
 
 /** The walked video path (stored with the reference spot's pose) in spots[0]'s frame, or null. */
 export function reconPath(spots: Spot[]): Vec2[] | null {
-  const rp = (s: Spot) => (s.room as RoomJson & { recon_pose?: ReconPose }).recon_pose ?? null;
+  const rp = reconPoseOf;
   const p0 = rp(spots[0]);
   if (!p0) return null;
   const holder = spots.find((s) => rp(s)?.path && rp(s)!.ref_room_id === p0.ref_room_id);
@@ -267,7 +292,7 @@ export function reconPath(spots: Spot[]): Vec2[] | null {
   return path.map(([x, z]) => rot([x - p0.dx, z - p0.dz], 4 - (p0.k % 4)));
 }
 export function reconKnown(spots: Spot[]): (KnownPose | null)[] {
-  const rp = (s: Spot) => (s.room as RoomJson & { recon_pose?: ReconPose }).recon_pose ?? null;
+  const rp = reconPoseOf;
   const ref = rp(spots[0])?.ref_room_id;
   if (!ref) return spots.map(() => null);
   const p0 = rp(spots[0])!; // spots[0] in the ref frame (identity when it is the reference)
