@@ -133,7 +133,7 @@
 | G5 | 미착수 | — | 기준을 대표이사실 일관성 기준으로 변경(12/23) |
 | R1 | 일부 | = G2 | |
 | R2 | 일부 | `depth_check.py`(MoGe-2), `room_layout.prune_false_corners` | SfM 기반 교정 없음. 022 기둥 오인은 SfM 점으로 손 확인만 |
-| R3 | 일부(12/24) | `recon/split.py`(구조/가구 분리), `recon/defurnish.py`(가구 지운 사진) + `texture.build_panos` | 빈 방 메시 완료, 웹 숨기기 버튼·3DGS 자르기 남음. 원래 메모: | 12/23 사용자 결정: 마감 전에 **빈 방 메시**(구조/기존 가구 분리, 숨기기 버튼)와 **3DGS 방 바깥 자르기**만 함. 사람 지우기·스플랫 속 가구 지우기·인페인팅은 마감 뒤 |
+| R3 | 일부(12/24) | `recon/split.py`(구조/가구 분리), `recon/defurnish.py`(가구 지운 사진) + `texture.build_panos` | 빈 방 메시 완료, 웹 숨기기 버튼·3DGS 자르기 남음. 12/23 사용자 결정: 마감 전에 **빈 방 메시**(구조/기존 가구 분리, 숨기기 버튼)와 **3DGS 방 바깥 자르기**만 함. 사람 지우기·스플랫 속 가구 지우기·인페인팅은 마감 뒤 |
 | U4-1 | 완료(제안 수준) | `worker/pipelines/openings.py`, Grounding DINO tiny(Apache-2.0) | |
 | U4-2 | 미착수 | — | |
 | U4-3 | 미착수 | 계약에 furniture3d `views[]`만 허용, 코드 미사용 | 실제 가구 방향은 360 사진에서 고르기 + `furniture_fit.py` |

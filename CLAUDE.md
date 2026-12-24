@@ -138,6 +138,7 @@ Cut order if late: stage 2 -> auto merge (keep manual) -> Q1 objects 35 -> 20.
 | 12/28 | 3DGS as a user option: crop splats outside the room (R3) -> SOG (splat-transform) + Spark view, UI says it takes much longer; pass criteria -> docs/eval.md |
 | 12/29 | flag off: old flow ok -> merge recon into main, rehearsal, docs |
 (12/23 v2, user decisions in section 9: P1b-A dropped, depth + TSDF mesh = default flow, 3DGS = option built before the deadline.)
+12/24 actual (about one day ahead): the 12/25 room mesh + structure/contents split + empty-room textures were done on 12/24 (section 10), the merge UI was wired on 12/23. Still open from 12/25-12/26: mesh upload (room.json mesh field; laptop mesh copy is in the old frame), method 1 vs 3. Before the main merge: recon_pose must record the room size/time and be ignored once the room changed.
 Cut order if late: method-3 comparison -> automatic apply of the structure correction (show only) -> 3DGS crop (R3) -> 3DGS option (ask the user first). Never cut the room mesh or the empty-room mesh. After deadline: rest of R3 (people masking, deleting furniture inside splats), U4-3, F1-F3, S3, S4.
 
 Cutlines:
