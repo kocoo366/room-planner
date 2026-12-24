@@ -48,8 +48,11 @@ def read_model(txt: str):
 
 def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, log=print, step: int = 1,
           voxel: float = 0.04, max_depth: float = 10.0, infer_px: int | None = None, max_faces: int = 400_000,
-          spots=()) -> dict:
-    """spots: tripod photo names (s020 ...) to fuse too, only those whose pose passed align's checks."""
+          spots=(), depth_dir: str | None = None) -> dict:
+    """spots: tripod photo names (s020 ...) to fuse too, only those whose pose passed align's checks.
+    depth_dir (12/24, method 3): depth rendered from the trained 3DGS by Brush export-depth (manifest.json +
+    depth/*.npy camera z + alpha/*.npy, images named f0_v0001.jpg) instead of the depth model; same rescale to
+    the SfM points, same masks, same TSDF, so only the depth source differs."""
     import open3d as o3d
     import trimesh
 
@@ -75,6 +78,12 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
     names = [n for n in sorted(imgs) if n.split('/')[1][:-4] in keep]
     log(f'mesh: {len(frames)} frames + {len(spots)} tripod photos, {len(names)} faces, depth on {depth_mod.device()}')
     masks = {}
+    gs = None
+    if depth_dir:
+        import json
+        man = json.load(open(os.path.join(depth_dir, 'manifest.json'), encoding='utf-8'))
+        gs = {fr['source_image'].split('/')[-1]: fr for fr in man['frames']}
+        log(f"mesh: depth from 3DGS ({len(gs)} views, {man.get('depth_type')})")
     for n_i, name in enumerate(names):
         Rc, tc, xy, ids = imgs[name]
         bgr = cv2.imread(os.path.join(work, 'images', name))
@@ -82,7 +91,21 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
             continue
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         size = rgb.shape[1]
-        d, ok = depth_mod.depth(rgb, FOV, infer_px)
+        if gs is not None:
+            fr = gs.get(name.replace('/', '_'))
+            if fr is None:
+                continue
+            dz = np.load(os.path.join(depth_dir, fr['depth'])).astype(np.float32).squeeze()
+            al = np.load(os.path.join(depth_dir, fr['alpha'])).astype(np.float32).squeeze()
+            if dz.shape != rgb.shape[:2]:
+                dz = cv2.resize(dz, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST)
+                al = cv2.resize(al, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST)
+            # expected z: if it is accumulated (sum w z), dividing by alpha gives the surface depth; where
+            # alpha ~ 1 it changes nothing. Thin / half-seen pixels (alpha < 0.9) are dropped.
+            ok = (al > 0.9) & np.isfinite(dz) & (dz > 0)
+            d = np.where(ok, dz / np.maximum(al, 1e-6), 0).astype(np.float32)
+        else:
+            d, ok = depth_mod.depth(rgb, FOV, infer_px)
         # SfM points seen by this face: their depth in metres vs the model's depth at the same pixel
         sel = np.array([i in pts for i in ids], dtype=bool) if len(ids) else np.zeros(0, bool)
         r = None
@@ -124,6 +147,8 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
         used += 1
         if n_i % 50 == 49:
             log(f'  {n_i + 1}/{len(names)} faces ({time.time() - t0:.0f} s)')
+    if used == 0:
+        raise RuntimeError('mesh: no face fused (depth missing, or no depth agreed with the SfM points within 0.5-2x)')
     m = vbg.extract_triangle_mesh(weight_threshold=MIN_WEIGHT).to_legacy()
     v = np.asarray(m.vertices)
     keep_v = (v[:, 1] > -0.3) & (v[:, 1] < ceiling_m + 0.3)
@@ -138,6 +163,8 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
     os.makedirs(os.path.dirname(out_glb), exist_ok=True)
     tm.export(out_glb)
     bb = np.asarray(m.vertices)
+    if len(bb) == 0:
+        raise RuntimeError(f'mesh: {used} faces fused but no surface was seen {MIN_WEIGHT:g}+ times')
     return {'faces_fused': used, 'frames': len(frames), 'scale_ratio_median': round(float(np.median(ratios)), 3) if ratios else None,
             'scale_ratio_spread': [round(float(np.percentile(ratios, 10)), 3), round(float(np.percentile(ratios, 90)), 3)] if ratios else None,
             'triangles_raw': n_raw, 'triangles': len(tm.faces), 'glb_mb': round(os.path.getsize(out_glb) / 1e6, 2),
