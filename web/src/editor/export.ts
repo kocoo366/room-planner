@@ -29,7 +29,7 @@ function cleanCopy(src: THREE.Object3D): THREE.Object3D {
   const copy = src.clone(true);
   const drop: THREE.Object3D[] = [];
   copy.traverse((o) => {
-    if ((o as THREE.Line).isLine || (o as THREE.Sprite).isSprite || o.name === 'hit' || o.name === 'placeholder') drop.push(o);
+    if ((o as THREE.Line).isLine || (o as THREE.Sprite).isSprite || o.name === 'hit' || o.name === 'placeholder' || o.name === 'shadow') drop.push(o);
   });
   drop.forEach((o) => o.removeFromParent());
   // 12/25 user: furniture GLBs carry WebP textures (EXT_texture_webp, required) and Windows 3D Viewer refuses

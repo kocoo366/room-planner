@@ -159,6 +159,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   });
   const up = (e: PointerEvent) => {
     if (drag && e.pointerId === drag.id) {
+      placeShadows([drag.p]);
       drag = null;
       controls.enabled = true;
       renderSide();
@@ -172,7 +173,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   renderer.domElement.addEventListener('pointercancel', up);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  if (import.meta.env.DEV) (window as unknown as { __view: unknown }).__view = { camera, controls, render: () => renderer.render(scene, camera), state: () => ({ placed: placed.length, selected: !!selected, dirty, inside, gsOn, mesh: !!meshGroup, loop: gsOn, room: room?.id ?? null, layout: layout?.id ?? null, warnings: warnings.length, sceneObjects: scene.children.length }) }; // dev-only probes
+  if (import.meta.env.DEV) (window as unknown as { __view: unknown }).__view = { camera, controls, scene, render: () => renderer.render(scene, camera), state: () => ({ placed: placed.length, selected: !!selected, dirty, inside, gsOn, mesh: !!meshGroup, loop: gsOn, room: room?.id ?? null, layout: layout?.id ?? null, warnings: warnings.length, sceneObjects: scene.children.length }) }; // dev-only probes
   controls.maxPolarAngle = Math.PI / 2 - 0.05; // stay above the floor
   controls.addEventListener('change', render);
 
@@ -188,6 +189,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     controls.enablePan = !on;
     labels.visible = !on;
     if (!on && gsOn) setGs(false);
+    queueMicrotask(() => { placeShadows(); render(); });
     markers.visible = on && !meshGroup && !gsOn;
     if (meshGroup) meshGroup.visible = on && !gsOn;
     oldBtn.style.display = on && meshGroup && !gsOn ? '' : 'none';
@@ -555,6 +557,61 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     return cache.get(f.id)!;
   }
 
+  // contact shadow (12/25 user: furniture looked afloat in the 3DGS view; floor checked at -0.5 cm, so the cause is
+  // the missing shadow): one soft dark rectangle under each item, slightly larger than its footprint
+  let shadowTex: THREE.Texture | null = null;
+  function shadowTexture(): THREE.Texture {
+    if (shadowTex) return shadowTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d')!;
+    g.filter = 'blur(10px)';
+    g.fillStyle = 'rgba(0,0,0,1)';
+    g.fillRect(26, 26, 76, 76);
+    shadowTex = new THREE.CanvasTexture(c);
+    return shadowTex;
+  }
+  function contactShadow(w: number, d: number): THREE.Mesh {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.35, d * 1.35),
+      new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, opacity: 0.65, depthWrite: false, color: 0x000000,
+        // the room mesh floor sits a few cm above y 0 in places: lift a bit and win the depth test against it
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.02;
+    m.renderOrder = 5; // after the splats, so it darkens them
+    m.name = 'shadow';
+    return m;
+  }
+
+  // in the room mesh the floor is a few cm above y 0 in places and hides the shadow: put each shadow on the mesh
+  // floor under its item (ray down onto the structure nodes), back to y 0.02 elsewhere
+  const downRay = new THREE.Raycaster();
+  function placeShadows(list: Placed[] = placed) {
+    const onMesh = inside && !!meshGroup && !gsOn;
+    const floorParts: THREE.Object3D[] = [];
+    if (onMesh) meshGroup!.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.name.startsWith('contents') && !o.parent?.name.startsWith('contents')) floorParts.push(o); });
+    for (const p of list) {
+      const sh = p.group.getObjectByName('shadow');
+      if (!sh) continue;
+      let y = 0.02;
+      if (onMesh) {
+        // the mesh floor is uneven (sd ~0.14 m): sample a 3 x 3 grid over the shadow and lie above the highest point
+        const { w, d } = p.f.dims_m;
+        const a = (p.deg * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
+        let top = -Infinity;
+        for (const u of [-0.6, 0, 0.6]) for (const v of [-0.6, 0, 0.6]) {
+          const lx = u * w, lz = v * d;
+          downRay.set(new THREE.Vector3(p.x + lx * ca + lz * sa, 0.6, p.z - lx * sa + lz * ca), new THREE.Vector3(0, -1, 0));
+          downRay.far = 1.0;
+          const hit = downRay.intersectObjects(floorParts, false)[0];
+          if (hit) top = Math.max(top, hit.point.y);
+        }
+        if (top > -Infinity) y = Math.min(0.25, Math.max(-0.1, top)) + 0.03;
+      }
+      sh.position.y = y;
+    }
+  }
+
   function addPlaced(f: FurnitureRow, x: number, z: number, deg: number): Placed {
     const { w, d, h: ht } = f.dims_m;
     const group = new THREE.Group();
@@ -569,6 +626,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     hit.position.y = ht / 2;
     hit.name = 'hit';
     group.add(hit);
+    group.add(contactShadow(w, d));
+    if (inside && meshGroup) queueMicrotask(() => placeShadows([p]));
     const outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: COLORS.normal }));
     itemsRoot.add(group, outline);
     const p: Placed = { key: `i${++seq}`, f, x, z, deg, group, outline };
@@ -589,6 +648,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   function removePlaced(p: Placed) {
     itemsRoot.remove(p.group, p.outline);
     p.outline.geometry.dispose();
+    const sh = p.group.getObjectByName('shadow') as THREE.Mesh | undefined;
+    if (sh) { sh.geometry.dispose(); (sh.material as THREE.Material).dispose(); } // texture is shared
     placed = placed.filter((q) => q !== p);
     if (selected === p) selected = null;
   }
