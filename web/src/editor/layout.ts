@@ -277,6 +277,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
         files[n] = [new Uint8Array(await r.arrayBuffer()), { level: 0 }];
       }));
       mesh = new SplatMesh({ fileBytes: zipSync(files), fileType: 'pcsogszip' as never, fileName: 'room.sog' });
+    } else if (info.path.endsWith('.spz')) {
+      mesh = new SplatMesh({ url: outputUrl(info.path) }); // Spark's own format (12/24: SOG came out blurred/warped)
     } else {
       mesh = new SplatMesh({ url: outputUrl(info.path), fileType: 'pcsogszip' as never });
     }

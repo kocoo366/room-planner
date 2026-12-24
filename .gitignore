@@ -31,3 +31,4 @@ captures/
 
 # local splat tests (web dev server ?splat=)
 web/public/*.ply
+web/public/*.spz

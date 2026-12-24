@@ -16,21 +16,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'worker'))
 from pipelines.recon import align  # noqa: E402
 
-MAX_MB = 25  # outputs bucket file limit (supabase/005)
+MAX_MB = 50  # outputs bucket file limit (supabase/007; 25 before)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tag', required=True)
     ap.add_argument('--layout-room', required=True)
+    ap.add_argument('--spz', action='store_true', help='upload <work>/splat.spz (needs supabase/007) instead of the SOG folder')
     a = ap.parse_args()
     work = os.path.join(os.environ.get('RP_RECON_DIR', 'C:/dev/rp-data/recon'), a.tag)
     sog_dir = os.path.join(work, 'splat_sog')
     info = json.load(open(os.path.join(work, 'splat_crop.json'), encoding='utf-8'))
     if info['layout_room'] != a.layout_room:
         sys.exit(f"splat_crop.json was made for room {info['layout_room']}, not {a.layout_room}")
-    files = sorted(f for f in os.listdir(sog_dir) if f.endswith(('.json', '.webp')))
-    if 'meta.json' not in files:
+    if a.spz:  # 12/24: Spark shows SOG blurred/warped, SPZ is its own format
+        sog_dir, files = work, ['splat.spz']
+    else:
+        files = sorted(f for f in os.listdir(sog_dir) if f.endswith(('.json', '.webp')))
+    if not a.spz and 'meta.json' not in files:
         sys.exit(f'no meta.json in {sog_dir}: run splat-transform ... {sog_dir}\\meta.json first')
     sizes = {f: os.path.getsize(os.path.join(sog_dir, f)) / 1e6 for f in files}
     big = [f for f, v in sizes.items() if v > MAX_MB]
@@ -39,7 +43,7 @@ def main():
     mb = sum(sizes.values())
     sb = align._client(service=True)
     for f in files:
-        mime = 'application/json' if f.endswith('.json') else 'image/webp'
+        mime = 'application/json' if f.endswith('.json') else 'image/webp' if f.endswith('.webp') else 'application/octet-stream'
         with open(os.path.join(sog_dir, f), 'rb') as fh:
             sb.storage.from_('outputs').upload(f'{a.layout_room}/splat/{f}', fh.read(), {'content-type': mime, 'upsert': 'true'})
         print(f'  {f} {sizes[f]:.2f} MB')
