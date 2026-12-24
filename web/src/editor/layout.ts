@@ -62,6 +62,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   let panoOn = false;
   const panoBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '바깥에도 사진 입히기');
   const insideBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 안에서 보기');
+  // 12/24 room mesh (room.mesh, recon --upload-mesh): walking uses the mesh, the existing furniture can be hidden
+  const oldBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '기존 가구 보이기');
   const status = h('div', { class: 'status' });
   const exportMenu = h('details', { class: 'menu' }, h('summary', { class: 'btn' }, '내보내기'),
     h('div', { class: 'menu-list' },
@@ -94,7 +96,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   saveBtn.classList.add('edit-only');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, editBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, exportMenu, doneBtn),
+    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, editBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, oldBtn, exportMenu, doneBtn),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -182,10 +184,56 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     controls.enableZoom = !on;
     controls.enablePan = !on;
     labels.visible = !on;
-    markers.visible = on;
-    if (on) status.textContent = '바닥을 누르면 그 자리로 걸어가요. 파란 동그라미 = 사진 찍은 자리 (사진이 가장 정확한 곳).';
+    markers.visible = on && !meshGroup;
+    if (meshGroup) meshGroup.visible = on;
+    oldBtn.style.display = on && meshGroup ? '' : 'none';
+    if (on) status.textContent = meshGroup
+      ? '바닥을 누르면 그 자리로 걸어가요. 방 메시라서 어디서 봐도 흐려지지 않아요. [기존 가구 보이기]로 원래 있던 가구를 켜고 끌 수 있어요.'
+      : '바닥을 누르면 그 자리로 걸어가요. 파란 동그라미 = 사진 찍은 자리 (사진이 가장 정확한 곳).';
     else if (status.textContent?.startsWith('바닥을 누르면')) status.textContent = '';
   }
+
+  // ---------- room mesh (12/24): structure_* = empty room with photo textures, contents = existing furniture ----------
+  let meshGroup: THREE.Group | null = null;
+  let meshFor: string | null = null;
+  let showOld = false;
+  const meshPath = (r: RoomRow | null) => ((r?.room as { mesh?: { path?: string } } | undefined)?.mesh?.path) ?? null;
+  function disposeMesh() {
+    if (!meshGroup) return;
+    scene.remove(meshGroup);
+    disposeGroup(meshGroup);
+    meshGroup = null;
+    meshFor = null;
+  }
+  async function loadMesh(r: RoomRow): Promise<void> {
+    const path = meshPath(r);
+    if (!path || meshFor === r.id) return;
+    const g = (await new GLTFLoader().loadAsync(outputUrl(path))).scene;
+    if (room !== r) { disposeGroup(g); return; }
+    // photo textures / vertex colours as they are: unlit (no shading on top of the photographed light)
+    g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const old = m.material as THREE.MeshStandardMaterial;
+      m.material = new THREE.MeshBasicMaterial({ map: old.map ?? null, vertexColors: !!m.geometry.getAttribute('color'), side: THREE.DoubleSide });
+      old.dispose();
+      if (o.name.startsWith('contents')) o.visible = showOld;
+    });
+    disposeMesh();
+    meshGroup = g;
+    meshFor = r.id;
+    g.visible = inside;
+    scene.add(g);
+    insideBtn.style.display = '';
+    if (inside) setInside(true);
+    rebuildShell();
+  }
+  oldBtn.onclick = () => {
+    showOld = !showOld;
+    oldBtn.textContent = showOld ? '기존 가구 숨기기' : '기존 가구 보이기';
+    meshGroup?.traverse((o) => { if (o.name.startsWith('contents')) o.visible = showOld; });
+    render();
+  };
 
   // ---------- walk mode (12/22 user, option A: tap the floor to move, like 3D tours) ----------
   // The photo is only right at its capture point: away from it the walls fade to plain colour; the nearest
@@ -210,7 +258,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   }
   let walkAnim = 0;
   function walkFade() {
-    if (!shell || !inside) return;
+    if (!shell || !inside || meshGroup) return;
     const spots = spotList();
     const d = spots[spotIdx] ? Math.hypot(camera.position.x - spots[spotIdx].cam[0], camera.position.z - spots[spotIdx].cam[2]) : 0;
     const t = Math.min(1, Math.max(0, (d - 0.3) / 1.2)); // full photo within 0.3 m, plain from 1.5 m
@@ -240,7 +288,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     // nearest spot's photo for the place we walk to
     let ni = 0, nd = Infinity;
     spots.forEach((s, i) => { const d = Math.hypot(s.cam[0] - p.x, s.cam[2] - p.z); if (d < nd) { nd = d; ni = i; } });
-    if (ni !== spotIdx) { spotIdx = ni; rebuildShell(); }
+    if (ni !== spotIdx) { spotIdx = ni; if (!meshGroup) rebuildShell(); }
     cancelAnimationFrame(walkAnim);
     const step = () => {
       const k = Math.min(1, (performance.now() - t0) / dur);
@@ -527,7 +575,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     // photo only (undistorted from its capture point); outside = one photo per captured rectangle.
     const multi = (panoViews?.length ?? 0) > 1;
     const views = !panoViews || (!panoOn && !inside) ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : onePerRect(panoViews);
-    shell = room ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
+    // walking with a room mesh: the mesh is the room (no photo box, no fade)
+    shell = room && !(inside && meshGroup) ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
     if (shell) scene.add(shell);
     if (inside) walkFade();
     render();
@@ -595,6 +644,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       shell = null;
     }
     clearItems();
+    if (meshFor !== r?.id) disposeMesh();
     if (!r) {
       showFacts(null);
       status.textContent = '방을 찾지 못했어요. [내 공간]에서 방을 고르세요.';
@@ -608,6 +658,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     insideBtn.style.display = 'none';
     rebuildShell();
     frameRoom();
+    if (meshPath(r)) loadMesh(r).catch(() => { status.textContent = '방 메시를 불러오지 못했어요. 사진으로 보여 줘요.'; });
     loadPanoViews(r.room, outputUrl)?.then((v) => {
       if (room !== r) return;
       panoViews = v;
