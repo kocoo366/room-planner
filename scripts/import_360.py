@@ -101,7 +101,7 @@ def group_rooms(items):
     return rooms
 
 
-def import_once(dcim, sb, tripod, dry, state, shape='rect', per_rect=0):
+def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0):
     jpgs, insp = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
     if insp and not jpgs:
@@ -158,7 +158,8 @@ def main():
     ap.add_argument('--once', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--per-rect', type=int, default=0, help='photos per rectangle, shot in order (e.g. 2 for a U room shot as 3 rectangles)')
-    ap.add_argument('--shape', choices=['rect', 'free'], default='rect', help='free = L/U-shaped or open spaces')
+    ap.add_argument('--shape', choices=['auto', 'rect', 'free'], default='auto',
+                    help='auto (12/24) = box or free outline, whichever follows the ceiling line; free = L/U-shaped or open spaces')
     ap.add_argument('--tripod', type=float, default=None, help='tripod height m (default TRIPOD_HEIGHT_M or 1.4)')
     a = ap.parse_args()
     load_env()

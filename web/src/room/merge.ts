@@ -438,8 +438,14 @@ export function trimSeenThrough(polys: Vec2[][], cams: Vec2[], groups?: (number 
   });
 }
 
-/** Union of rectilinear polygons on a grid -> outer boundary (largest loop), collinear points removed. */
-export function unionPolygon(polys: Vec2[][], cell = 0.05): Vec2[] {
+/**
+ * Union of rectilinear polygons on a grid -> outer boundary (largest loop), collinear points removed.
+ * With cams (12/24): a cell is floor only if the spots that have an opinion about it vote so, each weighted
+ * 1/distance^2 like averageWalls. A spot has an opinion where its outline spans the cell (inside its bounding
+ * box). CEO office: the far spot (a plain box, the column too far to see) filled the column that the two near
+ * spots both saw; plain union let the farthest, least reliable outline win.
+ */
+export function unionPolygon(polys: Vec2[][], cell = 0.05, cams: Vec2[] = []): Vec2[] {
   const xs = polys.flat().map((p) => p[0]);
   const zs = polys.flat().map((p) => p[1]);
   const x0 = Math.min(...xs) - cell;
@@ -447,11 +453,26 @@ export function unionPolygon(polys: Vec2[][], cell = 0.05): Vec2[] {
   const nx = Math.ceil((Math.max(...xs) - x0) / cell) + 2;
   const nz = Math.ceil((Math.max(...zs) - z0) / cell) + 2;
   const g = new Uint8Array(nx * nz);
+  const vote = cams.length === polys.length;
+  const box = polys.map((p) => [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))]);
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
       const x = x0 + (i + 0.5) * cell;
       const z = z0 + (j + 0.5) * cell;
-      if (polys.some((p) => pointInPoly(x, z, p))) g[j * nx + i] = 1;
+      const ins = polys.map((p) => pointInPoly(x, z, p));
+      if (!ins.some(Boolean)) continue;
+      if (!vote) {
+        g[j * nx + i] = 1;
+        continue;
+      }
+      let s = 0;
+      polys.forEach((_, k) => {
+        const [bx0, bx1, bz0, bz1] = box[k];
+        if (!ins[k] && (x < bx0 || x > bx1 || z < bz0 || z > bz1)) return;
+        const w = 1 / Math.max(Math.hypot(x - cams[k][0], z - cams[k][1]), 1) ** 2;
+        s += ins[k] ? w : -w;
+      });
+      if (s > 0) g[j * nx + i] = 1;
     }
   const at = (i: number, j: number) => (i >= 0 && j >= 0 && i < nx && j < nz ? g[j * nx + i] : 0);
   // directed boundary edges with the inside on the left (in grid coords i -> x, j -> z), keyed by start corner
@@ -508,7 +529,7 @@ export function mergeSpots(spots: Spot[]): RoomJson {
   const P = spots.map(placed);
   const cams = P.map((p) => [p.cam[0], p.cam[2]] as Vec2);
   const polys = averageWalls(P.map((p) => p.poly), cams);
-  let poly = unionPolygon(trimSeenThrough(polys, cams, spots.map(rectOf)));
+  let poly = unionPolygon(trimSeenThrough(polys, cams, spots.map(rectOf)), 0.05, cams);
   const mx = Math.min(...poly.map((p) => p[0]));
   const mz = Math.min(...poly.map((p) => p[1]));
   poly = poly.map(([x, z]) => [round(x - mx), round(z - mz)]);

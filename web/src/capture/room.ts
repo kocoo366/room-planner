@@ -72,6 +72,7 @@ export function mountRoomCapture(root: HTMLElement, onJob: (job: Job) => void, o
     h('option', { value: 'rect' }, '직사각형 (벽 4개)'),
     h('option', { value: 'free' }, '그 외 (ㄱ자·ㄷ자 등)'));
   const panoShape = h('select', {},
+    h('option', { value: 'auto' }, '자동 (기둥·꺾인 벽도 찾음, 권장)'),
     h('option', { value: 'rect' }, '직사각형 (벽 4개)'),
     h('option', { value: 'free' }, '그 외 (ㄱ자·ㄷ자 등)'));
   const heightInput = h('input', { type: 'number', step: '0.05', min: '0.8', max: '2.0', value: '1.5', inputmode: 'decimal' });

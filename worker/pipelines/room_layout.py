@@ -119,7 +119,7 @@ def prune_false_corners(pts, bdirs, bdist, gain=0.004):
     return pts
 
 
-def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None, ceil_lat=None):
+def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None, ceil_lat=None, prune=True):
     """HorizonNet corners -> room dict (without texture path). Uses ceiling corners (HorizonNet derives
     the layout shape from the ceiling boundary; floor only fixes z1). align (rad): plan rotation that makes
     the walls axis-aligned (from horizon.infer); the pano's centre direction follows (texture.pano_forward)."""
@@ -139,13 +139,16 @@ def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None, ce
     ca, sa = math.cos(align), math.sin(align)  # u += align rotates plan points CCW in (x, z) math axes
     pts = [(x * ca - z * sa, x * sa + z * ca) for x, z in pts]
     pts = fix_corner_order(pts)
-    if ceil_lat is not None and len(pts) > 4:
+    fit = None
+    if ceil_lat is not None:
         W = len(ceil_lat)
         blon = (np.arange(W) + 0.5) / W * 2 * np.pi - np.pi
         bd = z0 / np.tan(np.maximum(ceil_lat, 0.02)) / floor_cam * m
         dirs = np.stack([np.sin(blon), -np.cos(blon)], 1) @ np.array([[ca, sa], [-sa, ca]])
         ok = (ceil_lat > 0.02) & (bd < 30)
-        pts = prune_false_corners(pts, dirs[ok], bd[ok])
+        if prune and len(pts) > 4:
+            pts = prune_false_corners(pts, dirs[ok], bd[ok])
+        fit = _fit_error(pts, dirs[ok], bd[ok])  # how well the outline follows the detected ceiling line
     # wall 0 = wall crossing lon 0 (first shot): start at the last corner with lon <= 0
     neg = [i for i, l in enumerate(lons) if l <= 0]
     i0 = neg[-1] if neg else len(pts) - 1
@@ -167,6 +170,7 @@ def build_room(cor_id, z0, z1, camera_height_m, align=0.0, camera_sigma=None, ce
         "user_corrected": False,
         "wall_lengths": walls,
         "layout_consistent": consistent,
+        **({"layout_fit": round(fit, 4)} if fit is not None else {}),
     }
 
 
@@ -200,10 +204,24 @@ def make_pano(images_up, images_down=None, pano=None, log=print, meta=None):
     return p, info
 
 
+AUTO_MIN_WALL = 0.25  # shape 'auto': shorter steps are boundary noise (meeting room 005: an 18 cm step)
+AUTO_GAIN = 0.01  # shape 'auto': the free outline must follow the ceiling line this much better than the box
+
+
 def process(pano, camera_height_m, stitch_info=None, shape='rect', camera_sigma=None):
-    """shape 'rect' -> 4-corner cuboid fit; 'free' (L/U-shaped rooms) -> general layout (cuboid fallback)."""
+    """shape 'rect' -> 4-corner cuboid fit; 'free' (L/U-shaped rooms) -> general layout (cuboid fallback);
+    'auto' (12/24, 360 photos) -> both, the free one only if it follows the detected ceiling line clearly better
+    (CEO office: 'rect' read the column face as a wall, 8.98 x 1.23 m, and the merge needed a hand-made column)."""
+    if shape == 'auto':
+        rect = process(pano, camera_height_m, stitch_info, 'rect', camera_sigma)
+        free = process(pano, camera_height_m, stitch_info, 'free', camera_sigma)
+        fr, ff = rect[0].get('layout_fit', 1.0), free[0].get('layout_fit', 1.0)
+        ok = free[2]['layout'] == 'general' and len(free[0]['floor_polygon']) > 4 and min(free[0]['wall_lengths']) >= AUTO_MIN_WALL
+        pick = free if ok and ff < fr - AUTO_GAIN else rect
+        pick[2]['shape_auto'] = {'chosen': 'free' if pick is free else 'rect', 'fit_rect': fr, 'fit_free': ff}
+        return pick
     cor_id, z0, z1, kind, align, ceil_lat = horizon.infer(pano, force_cuboid=shape != 'free', return_boundary=True)
-    room = build_room(cor_id, z0, z1, camera_height_m, align, camera_sigma, ceil_lat if kind == 'general' else None)
+    room = build_room(cor_id, z0, z1, camera_height_m, align, camera_sigma, ceil_lat, prune=kind == 'general')
     if stitch_info and stitch_info.get('down_aligned') is False:  # up/down rows not joined -> scale unreliable
         room['scale']['confidence'] = 'low'
         room['capture_warning'] = 'rows_not_overlapping'
