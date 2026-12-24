@@ -23,13 +23,21 @@ if ($room) {
 }
 
 Write-Host '[3/3] 가구 작업자 (WSL Ubuntu)...'
-wsl.exe -e pgrep -f furniture_worker.py *> $null
-if ($LASTEXITCODE -eq 0) {
-  Write-Host '  이미 켜져 있어 건너뜁니다.'
+# WSL 기본 배포판이 Ubuntu가 아닐 수 있음(Docker Desktop을 쓰면 docker-desktop이 기본) -> Ubuntu를 직접 지정
+$distro = (wsl.exe -l -q) | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ -like 'Ubuntu*' } | Select-Object -First 1
+if (-not $distro) {
+  Write-Host '  WSL에서 Ubuntu를 찾지 못했습니다 (wsl -l -q). 가구 작업자는 건너뜁니다.' -ForegroundColor Yellow
 } else {
-  $wslCmd = 'cd ~/room-planner && git pull --ff-only; ~/rp-venv/bin/python worker/furniture_worker.py; exec bash'
-  Start-Process wsl.exe -ArgumentList '-e', 'bash', '-lc', "`"$wslCmd`""
-  Write-Host '  켰습니다 (새 창).'
+  Write-Host "  배포판: $distro"
+  wsl.exe -d $distro -e pgrep -f furniture_worker.py *> $null
+  if ($LASTEXITCODE -eq 0) {
+    Write-Host '  이미 켜져 있어 건너뜁니다.'
+  } else {
+    # 끝의 exec bash: 작업자가 멈추거나 오류가 나도 창이 남아 메시지를 볼 수 있음
+    $wslCmd = 'cd ~/room-planner && git pull --ff-only; ~/rp-venv/bin/python worker/furniture_worker.py; echo; echo "가구 작업자가 멈췄습니다. 위 메시지를 확인하세요."; exec bash'
+    Start-Process wsl.exe -ArgumentList '-d', $distro, '-e', 'bash', '-lc', "`"$wslCmd`""
+    Write-Host '  켰습니다 (새 창).'
+  }
 }
 
 Write-Host ''
