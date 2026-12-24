@@ -5,7 +5,7 @@
 > 그 뒤 진행분은 반영되지 않았을 수 있으니, **각 항목을 저장소·문서와 대조해 상태를 판정**하세요.
 
 함께 볼 문서:
-- `docs/room-planner-upgrade-plan-2026-12-18.md` — 고도화 정리(결정 D1~D9, 노트북 중심 구조 명세 15절)
+- `docs/room-planner-upgrade-plan-2026-12-18.md` — 고도화 정리(결정 D1~D9, 집 PC 중심 구조 명세 15절)
 - `docs/room-planner-3dgs-sfm-guide.md` — 360 영상 SfM 지점 자동 배치 + 3DGS 실사 보기 구현 가이드(P0~P4)
 - 저장소 `CLAUDE.md`, `status.md`, `eval.md`, `demo.md`
 
@@ -28,11 +28,11 @@
 | 고도화 목표 | 4단계(차별화)까지 목표, 최소 3단계(여러 지점 합치기) 도달 |
 | 3DGS | P0~P4 **전부 진행**. 단 별도 브랜치 + `RECON_ENABLED` 뒤에 두어 기존 데모 경로를 보호 |
 | 구조 우선 (12/23) | 방 구조 개선은 3DGS가 아니라 **SfM 평면 검출(A) → 필요 시 깊이 추정 + TSDF 융합 메시(B)** 로 함. 3DGS는 실사 보기 전용, 효용은 나중에 판단. 순서: P1 → P1b(구조 교정) → P2·P3 |
-| 구조 | 집 노트북(RTX 2060 Max-Q 6GB, RAM 16GB) = 처리·360 원본 저장, Supabase = 완성 결과만 게시. 가구 3D = 노트북 WSL 512(주), Colab T4 1024 = 예비(12/23 사용자 결정). Q1은 512로 다시 측정(개발 작업 뒤로 미룸) |
+| 구조 | 집 PC(RTX 2060 Max-Q 6GB, RAM 16GB) = 처리·360 원본 저장, Supabase = 완성 결과만 게시. 가구 3D = 집 PC WSL 512(주), Colab T4 1024 = 예비(12/23 사용자 결정). Q1은 512로 다시 측정(개발 작업 뒤로 미룸) |
 | 기기 | Insta360 X4 Air + 삼각대(실제 높이 **1.4 m**). T20 태블릿은 결과 보기 전용 |
 | 가구 | 사진측량은 **하지 않음**, 밑면 촬영 없음. 한 바퀴 돌며 찍은 여러 장 입력(모델 검증 필요) |
 | IMU 스케일 추정 | 논의 주제로 유지(구현 확정 아님) |
-| 보안·운영 | 비밀키 git 금지(SUPABASE_SERVICE_KEY는 노트북 `worker/.env.local`만), SDK는 저장소 밖(`C:\dev\_ext\insta360-sdk`), 터널·포트 개방 금지, 사람이 찍힌 사진 업로드 금지, 360 원본·영상은 로컬 보관 |
+| 보안·운영 | 비밀키 git 금지(SUPABASE_SERVICE_KEY는 집 PC `worker/.env.local`만), SDK는 저장소 밖(`C:\dev\_ext\insta360-sdk`), 터널·포트 개방 금지, 사람이 찍힌 사진 업로드 금지, 360 원본·영상은 로컬 보관 |
 | 라이선스 | 비상업(NC)·AGPL 모델 사용 금지. 예외는 문서화된 MoGe-2 하나 |
 
 ---
@@ -76,7 +76,7 @@
 
 ---
 
-## 5. 노트북 중심 구조·자동화 (`docs/room-planner-upgrade-plan-2026-12-18.md` 15절)
+## 5. 집 PC 중심 구조·자동화 (`docs/room-planner-upgrade-plan-2026-12-18.md` 15절)
 
 | ID | 항목 | 확인할 곳 |
 |---|---|---|
@@ -87,21 +87,21 @@
 
 ---
 
-## 6. 노트북 환경 메모 (12/22 해결, 가이드에 아직 미반영)
+## 6. 집 PC 환경 메모 (12/22 해결, 가이드에 아직 미반영)
 
 3DGS 도구(OOOSplat·Brush)가 GPU를 못 잡던 문제의 원인과 해결:
 
 - **원격 접속은 RDP 대신 Chrome 원격 데스크톱.** RDP 세션에서는 Vulkan에 NVIDIA가 안 보임.
-- **AMD 전환 그래픽 레이어 끄기:** 노트북은 AMD 내장 그래픽 + RTX 2060 구조이고, 오래된 `VK_LAYER_AMD_switchable_graphics`(1.2.133, AMD 드라이버 20.10)가 GPU 목록을 깨뜨림(`vkEnumeratePhysicalDevices INCOMPLETE`).
+- **AMD 전환 그래픽 레이어 끄기:** 집 PC는 AMD 내장 그래픽 + RTX 2060 구조이고, 오래된 `VK_LAYER_AMD_switchable_graphics`(1.2.133, AMD 드라이버 20.10)가 GPU 목록을 깨뜨림(`vkEnumeratePhysicalDevices INCOMPLETE`).
   - 시스템 적용(관리자 PowerShell): `setx DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1 1 /M`
 - **NVIDIA 드라이버 580 이상** 필요(COLMAP CUDA 조건). 현재 621.47.
 - **확인:** `vulkaninfo --summary`에 `NVIDIA GeForce RTX 2060 with Max-Q Design`이 보여야 함.
-- **노트북 터미널은 PowerShell:** 임시 환경 변수는 `$env:이름="값"`, 쉼표가 들어간 인자는 따옴표로 감쌀 것(예: `-V "opacity,gt,0.1"`).
+- **집 PC 터미널은 PowerShell:** 임시 환경 변수는 `$env:이름="값"`, 쉼표가 들어간 인자는 따옴표로 감쌀 것(예: `-V "opacity,gt,0.1"`).
 - **splat-transform 설치됨**(npm 전역). 경량 확인용 변환 예:
   ```
   splat-transform final.ply -V "opacity,gt,0.05" web_clean.html
   ```
-- 작업할 일: 위 내용을 `docs/room-planner-3dgs-sfm-guide.md`의 노트북 준비 단계와 저장소 문서(설치 안내)에 추가. 방 워커도 GPU를 쓰므로 같은 주의사항 적용.
+- 작업할 일: 위 내용을 `docs/room-planner-3dgs-sfm-guide.md`의 집 PC 준비 단계와 저장소 문서(설치 안내)에 추가. 방 워커도 GPU를 쓰므로 같은 주의사항 적용.
 
 ---
 
@@ -111,21 +111,21 @@
 |---|---|
 | D1 | CLAUDE.md §4 Won't에 남은 "Gaussian splatting" 삭제, §11에 3DGS(P0~P4, `RECON_ENABLED`) 추가 |
 | D2 | status.md 최신화(12/22 이후 진행, 이 문서의 판정 결과 반영) |
-| D3 | demo.md 갱신: 구 탭 이름, "로컬 PC CPU" 문구 → 노트북 워커·Colab 구조로 |
+| D3 | demo.md 갱신: 구 탭 이름, "로컬 PC CPU" 문구 → 집 PC 워커·Colab 구조로 |
 | D4 | `docs/room-planner-upgrade-plan-2026-12-18.md`의 삼각대 기본값 1.50 → **1.4** 수정, 15절에 "목표 구조" 표시 |
 | D5 | 마감일 표기 12/23 → **12/29(연기 가능)** 로 전 문서 일괄 수정 |
-| D6 | 6절 노트북 환경 메모를 가이드·설치 문서에 반영 |
+| D6 | 6절 집 PC 환경 메모를 가이드·설치 문서에 반영 |
 
 ---
 
 ## 8. 상태 판정 표 (12/23 Claude Code 판정, 12/24 갱신)
 
-> 경로 메모: `plan/` 폴더는 없고 문서는 `docs/`에 있습니다. 저장소의 고도화 계획은 결정 D1~D8, 15절 = 참고 링크라서 "D9·15절 노트북 중심 구조 명세"는 저장소에 없습니다(S3·D4 근거).
+> 경로 메모: `plan/` 폴더는 없고 문서는 `docs/`에 있습니다. 저장소의 고도화 계획은 결정 D1~D8, 15절 = 참고 링크라서 "D9·15절 집 PC 중심 구조 명세"는 저장소에 없습니다(S3·D4 근거).
 
 | ID | 상태 | 근거(파일·커밋·수치) | 메모 |
 |---|---|---|---|
 | G0 | 완료 | OOOSplat, 대표이사실 23.9 s: 144/144 등록, 학습 6분 17초, 1,096,196 스플랫, 전체 11분 40초 (CLAUDE.md §10, 커밋 caefe5e·978495d) | 수치는 기록돼 있음. 화질 스크린샷만 보류. 파일럿은 회의실이 아니라 대표이사실 |
-| G1 | 일부 | `recon` 브랜치 3aac1ea + c952e3f: `scripts/recon_360_video.py`, `worker/pipelines/recon/{cubemap,sfm,align}.py`, `worker/setup_recon.ps1` | 12/23: COLMAP GPU 자동 감지, `RECON_ENABLED=1`일 때만 실행, 노트북에 COLMAP CUDA + FFmpeg 설치됨(사용자). 노트북 GPU 실행은 라운지 OOOSplat 끝난 뒤. Brush 단계 없음 |
+| G1 | 일부 | `recon` 브랜치 3aac1ea + c952e3f: `scripts/recon_360_video.py`, `worker/pipelines/recon/{cubemap,sfm,align}.py`, `worker/setup_recon.ps1` | 12/23: COLMAP GPU 자동 감지, `RECON_ENABLED=1`일 때만 실행, 집 PC에 COLMAP CUDA + FFmpeg 설치됨(사용자). 집 PC GPU 실행은 라운지 OOOSplat 끝난 뒤. Brush 단계 없음 |
 | G2 | 완료(12/24) | 대표이사실 3지점 등록, 방향 잔차 ≤ 1.1°; 합치기 화면이 `recon_pose`에서 시작(`pose_source`), 걸은 경로 조건; '자동' 모양 + 거리 가중 투표로 대표이사실 자동 합침(23222380) | 라운지 본실 2장은 영상 등록 실패 → 걸은 경로로 배치 |
 | G2b | 일부(12/24) | 방 메시(MoGe-2 + TSDF) + 벽별 메시 어긋남 검사(`split.py` wall_check) | 자동 이동 없이 보여 주기만(자를 순서대로). 대표이사실 자동 합침은 모든 벽 9 cm 이내 |
 | G3 | 미착수 | `web/package.json`에 Spark 없음 | 12/23 변경: 자유 이동은 방 메시(G2b)가 기본, 3DGS 보기는 **사용자 선택 옵션**(마감 전에 만듦, 시간 안내) |
@@ -146,7 +146,7 @@
 | S4 | 미착수 | — | 일반 브라우저로 볼 수 있어 사실상 대체 |
 | D1 | 완료 | CLAUDE.md §4 Won't에 Gaussian 없음, Should(12/22)·§9에 기록 | |
 | D2 | 완료(12/23) | `docs/status.md` | |
-| D3 | 완료 | demo.md는 12/22에 새 흐름·노트북 워커로 개정, 제목만 12/23 수정 | |
+| D3 | 완료 | demo.md는 12/22에 새 흐름·집 PC 워커로 개정, 제목만 12/23 수정 | |
 | D4 | 해당 없음 | 저장소 고도화 계획에 1.50 문구·15절 구조 명세 없음 | 상단에 12/23 갱신 메모만 추가 |
 | D5 | 완료(12/23) | CLAUDE.md 머리말·§7, status.md, demo.md, 고도화 계획 메모 | §9·§10의 날짜는 당시 기록이라 그대로 둠 |
 | D6 | 완료(12/23) | 가이드 3절, `worker/README.md` | |
