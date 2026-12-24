@@ -49,6 +49,11 @@ Same worker as above, but on the GPU: HorizonNet takes about 1-2 s and the MoGe-
 - Check: `vulkaninfo --summary` lists `NVIDIA GeForce RTX 2060 with Max-Q Design`.
 - PowerShell: temporary variables are `$env:NAME="value"`; quote arguments that contain commas.
 
+**Home PC one-click start (12/24):** `scripts\start_workers.bat` (desktop shortcut "작업자 켜기") runs `git pull`, then opens the room worker (PowerShell window) and the furniture worker (WSL window); a worker that is already running is skipped. Not registered to start with Windows (user decision). Make the shortcut once (PowerShell):
+`$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\작업자 켜기.lnk'); $s.TargetPath='C:\dev\room-planner\scripts\start_workers.bat'; $s.WorkingDirectory='C:\dev\room-planner'; $s.Save()`
+
+**Worker status + health check (12/24, needs supabase/006_worker_status.sql):** every worker writes a heartbeat row (id `<station>-<kind>`: laptop-room, laptop-furniture, colab-furniture) every 30 s from a background thread (worker/status.py). The web top bar [집 PC] menu lists them (on = signal within 90 s, job in progress); tapping one asks for a health check (DB / storage round trip, GPU memory if torch is loaded, free disk, job loop alive, code version), answered within ~3 s even during a job. Without the table the worker prints one warning and runs as before.
+
 **Update after a code change (12/22: doors/windows):** stop the worker (Ctrl+C), then
 ```
 cd C:\dev\room-planner; git pull

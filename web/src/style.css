@@ -510,7 +510,20 @@ button.card.furn:active { transform: scale(0.98); }
 .st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
 #station.busy .st-pill { background: var(--orange-soft); color: var(--orange); }
 #station.busy .st-dot { background: var(--orange); }
-.station-list { width: 290px; }
+.station-list { width: 310px; max-height: 80vh; overflow-y: auto; }
+#station.off .st-pill { color: var(--label); }
+#station.off .st-dot { background: var(--label-2); }
+.st-sec { margin: var(--sp-2) var(--sp-2) var(--sp-1); font-size: 12px; font-weight: 600; color: var(--label-2); }
+.menu-list button.wk { gap: 2px; }
+.wk-head { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 600; }
+.wk-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--label-2); flex: none; }
+.wk.on .wk-dot { background: var(--green); }
+.wk-res { margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); font-size: 13px; line-height: 1.5; }
+.wk-res p { margin: 0 0 var(--sp-1); font-weight: 600; color: var(--green); }
+.wk-res.bad, .wk-res.bad p { color: var(--red); }
+.wk-res ul { margin: 0; padding: 0; list-style: none; color: var(--label); }
+.wk-res li.bad { color: var(--red); }
+.wk-res b { color: var(--label-2); font-weight: 500; }
 .st-status { margin: var(--sp-1) var(--sp-2) var(--sp-2); font-size: 14px; line-height: 1.45; }
 .st-status small { display: block; color: var(--label-2); font-size: 12px; }
 @media (max-width: 600px) { #station:not(.busy) .st-label, #station.busy .st-who, #info { display: none; } .st-pill { padding: 0 var(--sp-2); } }

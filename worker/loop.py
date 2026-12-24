@@ -14,6 +14,7 @@ from typing import Callable
 from supabase import Client, create_client
 
 import station as station_flag
+import status as worker_status
 
 POLL_SECONDS = 3
 
@@ -58,6 +59,7 @@ def run_one(sb: Client) -> bool:
         return False
     job = rows[0]
     t0 = time.time()
+    worker_status.job_started(job)
     print(f"[{time.strftime('%H:%M:%S')}] {job['type']} {job['id']} ...", flush=True)
     try:
         fn = HANDLERS.get(job["type"])
@@ -71,6 +73,8 @@ def run_one(sb: Client) -> bool:
         msg = f"{type(e).__name__}: {e}"[:2000]
         sb.table("jobs").update({"status": "error", "error": msg}).eq("id", job["id"]).execute()
         print(f"  error: {msg}", flush=True)
+    finally:
+        worker_status.job_finished()
     return True
 
 
@@ -81,11 +85,13 @@ def run_forever(sb: Client, poll_seconds: float = POLL_SECONDS, retry_errors: bo
     n = requeue_stale(sb, retry_errors)
     print(f"worker started; handlers={sorted(HANDLERS)}; requeued {n} stale/failed job(s)"
           f"{f'; obeys busy flag {station!r}' if station else ''}. Stop: interrupt the cell.", flush=True)
+    worker_status.start(sb, HANDLERS, station)
     idle_since = time.time()
     was_paused = False
     while True:
         try:
             pause = station_flag.is_paused(sb, station) if station else None
+            worker_status.tick((pause.get('reason') or 'busy') if pause else None)
             if pause:
                 if not was_paused:
                     print(f"[{time.strftime('%H:%M:%S')}] paused (busy flag: {pause.get('reason') or '-'}, "
