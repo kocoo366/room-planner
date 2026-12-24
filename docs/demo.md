@@ -33,7 +33,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 3. **Step 1 모양 확인** (card → plan):
    1. Plan + 3D preview with the photo; drag a corner or type a wall length; undo; "직각으로 정리".
    2. **[문·창문 자동 찾기]**: doors/windows suggested from the 360 photo (dashed); wrong ones deleted by tapping the wall.
-   3. **[지점 합치기]**: opens with the spots taken within 15 min of the open room (or its import group) ticked; untick any spot to leave it out. Several spots → one room (meeting room automatic: 4.30 x 3.60; U lounge: each rectangle shows its photo, move/turn by hand, save).
+   3. **[지점 합치기]**: opens with the spots taken within 15 min of the open room (or its import group) ticked; untick any spot to leave it out. Several spots → one room (meeting room automatic: 4.30 x 3.60; CEO office with a column, branch recon: automatic from the video positions, '대표이사실 (자동 합침 12-24)'; U lounge: each rectangle shows its photo, move/turn by hand, save).
    4. Photo on the 3D preview is off by default ([사진 입히기], [크게 보기]). [다음: 가구 놓기 →].
 4. **Furniture** ([+ 새 가구] in the place step, or home [+ 가구 추가]):
    1. **[🌐 360 사진에서 고르기]**: the tripod 360 photo of the item (1.5-2 m away) → drag to look around → box the item roughly → rough size at once → [이 가구로].

@@ -89,7 +89,7 @@ Claims only `furniture3d`. **Never together with the Colab furniture worker** (e
 ## 360 camera import (program B, PC)
 1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).
 2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
-   - Photos taken less than 10 min apart are treated as one room (spots 1..N). `--shape free` for L/U rooms; `--per-rect 2` when a U room was shot rectangle by rectangle, 2 photos each.
+   - Photos taken less than 10 min apart are treated as one room (spots 1..N). Default `--shape auto` (12/24: box or free outline, whichever follows the ceiling line; finds columns); `--shape free` for L/U rooms; `--per-rect 2` when a U room was shot rectangle by rectangle, 2 photos each.
    - Originals are copied to `captures/360/<time>/` (gitignored). Already imported files are listed in `captures/360/imported.json`.
    - Never upload photos showing people: check first, and mark them skipped in imported.json.
 3. The local room worker must be running; rooms appear in the app within seconds.
@@ -123,4 +123,6 @@ On the home laptop (PowerShell), once: `git -C C:\dev\room-planner fetch` then `
 (COLMAP 4.2.1 CUDA + FFmpeg 9.1 LGPL into C:\dev\_ext; the COLMAP line must not say "without GPU support").
 Run: `$env:RECON_ENABLED="1"; C:\dev\room-planner\.venv\Scripts\python.exe C:\dev\room-planner\scripts\recon_360_video.py --tag <name> --video <ERP.mp4> --spots <tripod photos...>`
 Results stay in C:\dev\rp-data\recon\<name>\ (result.json: frames/spots registered, scale, ceiling, spot turns). Nothing is uploaded.
+The mesh is in the reference spot room's plan frame: if that room's outline is re-read (12/24 CEO office, shape auto), rebuild the mesh with `--mesh` or shift it (the office PC copy was shifted 0.59 m; the laptop copy is still in the old frame).
+Room workers on the laptop pick up shape 'auto' only after `git pull` on branch recon (main still has rect/free).
 Without RECON_ENABLED=1 the script refuses to run; the room/furniture workers never use it. RECON_GPU=0 forces CPU.
