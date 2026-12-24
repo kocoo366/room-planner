@@ -43,7 +43,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
    1. Room size, area, ceiling, doors/windows and every wall length are shown.
    2. Tap a furniture item → placed in the middle; drag (5 cm snap), rotate 15 / 90°, [방에서 치우기] (furniture stays in 내 가구).
    3. Collisions and aisles < 0.9 m in colour; save the layout.
-   4. **[방 안에서 보기]**: stand at a capture point (photo exact), tap the floor to walk; the photo fades to plain walls away from the capture point; blue rings = capture points.
+   4. **[방 안에서 보기]**: stand at a capture point (photo exact), tap the floor or use W A S D / arrows to walk, E Q to go up/down, Shift faster. Rooms with a room mesh (branch recon until 12/29: CEO office '대표이사실 (자동 합침 12-24)') walk inside the mesh with no fading, empty by default, [기존 가구 보이기] shows the original furniture; [3DGS로 보기] = the photoreal splats (31 MB download, the camera moves up to the video height where they are sharp). Rooms without a mesh: the photo fades to plain walls away from the capture point; blue rings = capture points.
    5. **[내보내기]**: room only / furniture only / room + layout as GLB (opens in Blender, Windows 3D Viewer); [⤓ 내려받기] = one furniture model.
    6. [완성 보기 →] (saves first).
 6. **Step 3 완성 보기**: the finished layout without editing tools: 3D, room size, placed furniture grouped (e.g. chair x 8), warnings folded; [← 가구 배치 고치기].

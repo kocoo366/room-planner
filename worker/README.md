@@ -128,6 +128,13 @@ On the home laptop (PowerShell), once: `git -C C:\dev\room-planner fetch` then `
 (COLMAP 4.2.1 CUDA + FFmpeg 9.1 LGPL into C:\dev\_ext; the COLMAP line must not say "without GPU support").
 Run: `$env:RECON_ENABLED="1"; C:\dev\room-planner\.venv\Scripts\python.exe C:\dev\room-planner\scripts\recon_360_video.py --tag <name> --video <ERP.mp4> --spots <tripod photos...>`
 Results stay in C:\dev\rp-data\recon\<name>\ (result.json: frames/spots registered, scale, ceiling, spot turns). Nothing is uploaded.
-The mesh is in the reference spot room's plan frame: if that room's outline is re-read (12/24 CEO office, shape auto), rebuild the mesh with `--mesh` or shift it (the office PC copy was shifted 0.59 m; the laptop copy is still in the old frame).
+The mesh is in the reference spot room's plan frame: if that room's outline is re-read (12/24 CEO office, shape auto), rebuild the mesh with `--mesh` or shift it (12/24: the office PC copy was shifted 0.59 m, the laptop copy was rebuilt).
+
+**3DGS option (12/24, branch recon, home PC; wrap long steps in `scripts\laptop_busy.py run --reason "..." --`):**
+1. `python scripts\splat_prepare.py --tag <name>` -> `<work>\splat` (our SfM as a classic COLMAP dataset; the splats land in the room mesh frame).
+2. `"C:\Program Files\OOOSplat\engines\brush\brush_app.exe" <work>\splat --total-train-iters 15000 --max-resolution 768 --max-splats 1500000 --units-per-meter <1 / scale_m_per_unit> --export-every 5000` (CEO office: 2.09, 10 min 15 s).
+3. `python scripts\splat_crop.py --tag <name> --ply <work>\splat_exports\export_15000.ply --layout-room <room id> --margin 100 --margin-up 100 --margin-down 100` (matrix only, no crop: cropping darkens and blurs 3DGS; run it on the PC whose SfM trained the splats).
+4. `npx -y @playcanvas/splat-transform -w <work>\splat_crop.ply -N <work>\splat.spz` then `python scripts\splat_upload.py --tag <name> --layout-room <room id> --spz` (needs supabase/007; SOG looks blurred in Spark, use SPZ).
+5. Method 3 check (optional): `brush_app.exe export-depth --ply ... --dataset <work>\splat --output <work>\gs_depth --max-resolution 768`, then `python scripts\mesh_compare.py --tag <name> --depth-dir <work>\gs_depth --layout-room <room id>`.
 Room workers on the laptop pick up shape 'auto' only after `git pull` on branch recon (main still has rect/free).
 Without RECON_ENABLED=1 the script refuses to run; the room/furniture workers never use it. RECON_GPU=0 forces CPU.

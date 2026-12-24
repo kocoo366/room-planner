@@ -99,3 +99,17 @@ Limits:
 
 - One item only. Limit: items that touch or overlap others (a table surrounded by chairs, things on top) come out as one blob; the outline check then falls back to the rough box.
 
+## Room mesh: method 1 vs method 3 (12/24, CEO office, branch recon)
+
+Same SfM poses, same TSDF fusion (4 cm voxels, seen >= 3 times); only the depth differs. Measured against the checked auto room outline (2.30 x 7.05 m, ceiling 2.80 m) by `scripts/mesh_compare.py`.
+
+| | method 1: MoGe-2 depth | method 3: depth from the 3DGS (Brush export-depth) |
+|---|---|---|
+| wall cover (mesh within 10 cm of the wall area) | **66 %** | 41 % |
+| wall deviation, median / p90 | **0.09 / 0.31 m** | 0.19 / 0.35 m |
+| mesh points > 0.3 m outside the room | **28 %** | 46 % |
+| floor spread (sd) | 0.14 m | 0.15 m |
+| ceiling | **2.77 m** | 2.91 m |
+| GLB | 4.5 MB | 8.7 MB |
+
+Method 1 stays the default. The 3DGS depth came out ~10 % short (semi-transparent splats in front of surfaces) and floaters became mesh (extent 11 x 22 m). The 3DGS used was trained 15k steps at 768 px from a video held at ~2.2 m; it is sharp only near that height.
