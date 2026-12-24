@@ -172,6 +172,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   renderer.domElement.addEventListener('pointercancel', up);
 
   const controls = new OrbitControls(camera, renderer.domElement);
+  if (import.meta.env.DEV) (window as unknown as { __view: unknown }).__view = { camera, controls, render: () => renderer.render(scene, camera) }; // dev-only probes
   controls.maxPolarAngle = Math.PI / 2 - 0.05; // stay above the floor
   controls.addEventListener('change', render);
 
@@ -234,7 +235,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     rebuildShell();
   }
   // ---------- 3DGS (Spark, loaded only when asked: the library and the file are big) ----------
-  type SplatInfo = { path: string; mb?: number; splats?: number; matrix: number[][] };
+  type SplatInfo = { path: string; mb?: number; splats?: number; matrix: number[][]; view_height_m?: number | null };
   const splatInfo = (r: RoomRow | null) => ((r?.room as { splat?: SplatInfo } | undefined)?.splat) ?? null;
   let gsOn = false;
   let bgSaved: THREE.Color | THREE.Texture | null = null;
@@ -285,17 +286,29 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     const m = new THREE.Matrix4();
     const M = info.matrix;
     m.set(M[0][0], M[0][1], M[0][2], M[0][3], M[1][0], M[1][1], M[1][2], M[1][3], M[2][0], M[2][1], M[2][2], M[2][3], 0, 0, 0, 1);
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.copy(m);
-    mesh.matrixWorldNeedsUpdate = true;
+    // as position / rotation / scale, not a raw matrix: Spark sizes each splat from the object's scale (12/24:
+    // with the raw matrix the 0.47 SfM->metre scale was missing there -> every splat ~2x too big, very foggy)
+    m.decompose(mesh.position, mesh.quaternion, mesh.scale);
+    mesh.updateMatrixWorld(true);
     if (gsObj) { scene.remove(gsObj); (gsObj as unknown as { dispose?: () => void }).dispose?.(); }
     gsObj = mesh;
     gsFor = r.id;
     scene.add(mesh);
     return true;
   }
+  let walkY: number | null = null;
   function setGs(on: boolean) {
     gsOn = on;
+    // 3DGS is sharp only near the video path (12/24: CEO video held at ~2.2 m, foggy at 1.4 m) -> walk at
+    // the video height while splats show, back to the spot height after
+    const vh = splatInfo(room)?.view_height_m;
+    if (inside && vh) {
+      const look = controls.target.clone().sub(camera.position);
+      if (on) { walkY ??= camera.position.y; camera.position.y = vh; }
+      else if (walkY !== null) { camera.position.y = walkY; walkY = null; }
+      controls.target.copy(camera.position).add(look);
+      controls.update();
+    }
     gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
     if (gsObj) gsObj.visible = on;
     // the floor grid would show through the splats; holes (cut or never seen) show the background -> light grey
