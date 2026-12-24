@@ -64,6 +64,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   const insideBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '방 안에서 보기');
   // 12/24 room mesh (room.mesh, recon --upload-mesh): walking uses the mesh, the existing furniture can be hidden
   const oldBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '기존 가구 보이기');
+  // 12/24 3DGS option (room.splat, scripts/splat_upload.py): photo-like view of the room as shot, in walk mode
+  const gsBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '3DGS로 보기');
   const status = h('div', { class: 'status' });
   const exportMenu = h('details', { class: 'menu' }, h('summary', { class: 'btn' }, '내보내기'),
     h('div', { class: 'menu-list' },
@@ -96,7 +98,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   saveBtn.classList.add('edit-only');
   root.classList.add('room-root');
   root.append(
-    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, editBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, oldBtn, exportMenu, doneBtn),
+    h('div', { class: 'actions toolbar' }, roomPick, h('span', { class: 'lbl' }, '배치안'), layoutPick, nameInput, saveBtn, editBtn, h('span', { class: 'grow' }), topBtn, panoBtn, insideBtn, oldBtn, gsBtn, exportMenu, doneBtn),
     status,
     h('div', { class: 'room-edit layout-edit' }, view, h('div', { class: 'side' }, selBox, panel)),
   );
@@ -184,10 +186,13 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     controls.enableZoom = !on;
     controls.enablePan = !on;
     labels.visible = !on;
-    markers.visible = on && !meshGroup;
-    if (meshGroup) meshGroup.visible = on;
-    oldBtn.style.display = on && meshGroup ? '' : 'none';
-    if (on) status.textContent = meshGroup
+    if (!on && gsOn) setGs(false);
+    markers.visible = on && !meshGroup && !gsOn;
+    if (meshGroup) meshGroup.visible = on && !gsOn;
+    oldBtn.style.display = on && meshGroup && !gsOn ? '' : 'none';
+    gsBtn.style.display = on && splatInfo(room) ? '' : 'none';
+    if (on && gsOn) status.textContent = '3DGS 보기: 찍은 그대로의 방이에요 (원래 가구도 함께 보여요). 바닥을 누르면 걸어가요. 치수는 방 모양·메시 기준이에요.';
+    else if (on) status.textContent = meshGroup
       ? '바닥을 누르면 그 자리로 걸어가요. 방 메시라서 어디서 봐도 흐려지지 않아요. [기존 가구 보이기]로 원래 있던 가구를 켜고 끌 수 있어요.'
       : '바닥을 누르면 그 자리로 걸어가요. 파란 동그라미 = 사진 찍은 자리 (사진이 가장 정확한 곳).';
     else if (status.textContent?.startsWith('바닥을 누르면')) status.textContent = '';
@@ -228,6 +233,64 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     if (inside) setInside(true);
     rebuildShell();
   }
+  // ---------- 3DGS (Spark, loaded only when asked: the library and the file are big) ----------
+  type SplatInfo = { path: string; mb?: number; splats?: number; matrix: number[][] };
+  const splatInfo = (r: RoomRow | null) => ((r?.room as { splat?: SplatInfo } | undefined)?.splat) ?? null;
+  let gsOn = false;
+  let gsObj: THREE.Object3D | null = null;
+  let gsSpark: THREE.Object3D | null = null;
+  let gsFor: string | null = null;
+  function disposeGs() {
+    if (gsOn) setGs(false);
+    for (const o of [gsObj, gsSpark]) if (o) { scene.remove(o); (o as unknown as { dispose?: () => void }).dispose?.(); }
+    gsObj = gsSpark = null;
+    gsFor = null;
+  }
+  async function loadGs(r: RoomRow): Promise<boolean> {
+    const info = splatInfo(r);
+    if (!info) return false;
+    if (gsFor === r.id && gsObj) return true;
+    status.textContent = `3DGS 불러오는 중… (${info.mb ?? '?'} MB${info.splats ? `, 점 ${Math.round(info.splats / 1000)}천 개` : ''})`;
+    const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
+    if (!gsSpark) { gsSpark = new SparkRenderer({ renderer }); scene.add(gsSpark); }
+    const mesh = new SplatMesh({ url: outputUrl(info.path), fileType: 'pcsogszip' as never });
+    await mesh.initialized;
+    if (room !== r) { mesh.dispose(); return false; }
+    // splats stay in SfM units: the matrix from splat_crop.py puts them in the room plan (room.mesh frame)
+    const m = new THREE.Matrix4();
+    const M = info.matrix;
+    m.set(M[0][0], M[0][1], M[0][2], M[0][3], M[1][0], M[1][1], M[1][2], M[1][3], M[2][0], M[2][1], M[2][2], M[2][3], 0, 0, 0, 1);
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.copy(m);
+    mesh.matrixWorldNeedsUpdate = true;
+    if (gsObj) { scene.remove(gsObj); (gsObj as unknown as { dispose?: () => void }).dispose?.(); }
+    gsObj = mesh;
+    gsFor = r.id;
+    scene.add(mesh);
+    return true;
+  }
+  function setGs(on: boolean) {
+    gsOn = on;
+    gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
+    if (gsObj) gsObj.visible = on;
+    // splats are sorted every frame: run a loop while they are shown, back to on-demand rendering after
+    renderer.setAnimationLoop(on ? render : null);
+    if (inside) { setInside(true); rebuildShell(); }
+    render();
+  }
+  gsBtn.onclick = async () => {
+    if (!room) return;
+    if (gsOn) return setGs(false);
+    gsBtn.disabled = true;
+    try {
+      if (await loadGs(room)) setGs(true);
+    } catch (e) {
+      status.textContent = `3DGS를 불러오지 못했어요: ${(e as Error).message}`;
+    } finally {
+      gsBtn.disabled = false;
+    }
+  };
+
   oldBtn.onclick = () => {
     showOld = !showOld;
     oldBtn.textContent = showOld ? '기존 가구 숨기기' : '기존 가구 보이기';
@@ -576,7 +639,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     const multi = (panoViews?.length ?? 0) > 1;
     const views = !panoViews || (!panoOn && !inside) ? null : !multi ? panoViews : inside && spotIdx >= 0 ? [panoViews[spotIdx]] : onePerRect(panoViews);
     // walking with a room mesh: the mesh is the room (no photo box, no fade)
-    shell = room && !(inside && meshGroup) ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
+    shell = room && !(inside && (meshGroup || gsOn)) ? buildShell(room.room, { wallOpacity: 0.25, panos: views }) : null;
     if (shell) scene.add(shell);
     if (inside) walkFade();
     render();
@@ -645,6 +708,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }
     clearItems();
     if (meshFor !== r?.id) disposeMesh();
+    if (gsFor !== r?.id) disposeGs();
     if (!r) {
       showFacts(null);
       status.textContent = '방을 찾지 못했어요. [내 공간]에서 방을 고르세요.';
@@ -658,6 +722,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     insideBtn.style.display = 'none';
     rebuildShell();
     frameRoom();
+    if (splatInfo(r)) insideBtn.style.display = '';
     if (meshPath(r)) loadMesh(r).catch(() => { status.textContent = '방 메시를 불러오지 못했어요. 사진으로 보여 줘요.'; });
     loadPanoViews(r.room, outputUrl)?.then((v) => {
       if (room !== r) return;

@@ -9,6 +9,7 @@
     "preview": "vite preview --host"
   },
   "dependencies": {
+    "@sparkjsdev/spark": "2.4.0",
     "@supabase/supabase-js": "2.120.0",
     "three": "0.187.0"
   },
