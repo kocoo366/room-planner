@@ -62,10 +62,14 @@ def _kind(handlers):
 
 
 class Status:
-    def __init__(self, sb, handlers, station):
+    def __init__(self, sb, handlers, station, url=None, key=None):
         from supabase import create_client
         # own client: the job loop's client stays untouched by this thread
-        self.sb = create_client(str(sb.supabase_url).rstrip('/'), sb.supabase_key)
+        # url/key from loop.connect; older/newer supabase-py versions name the client's attributes differently
+        if not (url and key):
+            url = str(getattr(sb, 'supabase_url', '') or '').rstrip('/')
+            key = getattr(sb, 'supabase_key', None)
+        self.sb = create_client(url, key)
         self.handlers = sorted(handlers)
         self.kind = _kind(self.handlers)
         self.station = station or os.environ.get('WORKER_STATION', 'colab' if 'google.colab' in sys.modules else 'pc')
@@ -153,12 +157,13 @@ class Status:
         return self
 
 
-def start(sb, handlers, station):
+def start(sb, handlers, station, url=None, key=None):
     """Never fails the worker: any error here only disables the status row."""
     try:
-        st = Status(sb, handlers, station).start()
+        st = Status(sb, handlers, station, url, key).start()
         print(f'status: reporting as {st.id!r} (web top bar)', flush=True)
         return st
-    except Exception:
+    except Exception as e:
+        print(f'status: not reporting ({type(e).__name__}: {str(e)[:160]}); the worker runs as before', flush=True)
         traceback.print_exc()
         return None
