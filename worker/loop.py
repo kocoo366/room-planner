@@ -35,7 +35,11 @@ def register(job_type: str, fn: Callable[[Client, dict], dict]) -> None:
     HANDLERS[job_type] = fn
 
 
+_CONN: dict = {}
+
+
 def connect(url: str, service_key: str) -> Client:
+    _CONN.update(url=url, key=service_key)  # the status thread opens its own client with the same settings
     return create_client(url, service_key)
 
 
@@ -85,7 +89,7 @@ def run_forever(sb: Client, poll_seconds: float = POLL_SECONDS, retry_errors: bo
     n = requeue_stale(sb, retry_errors)
     print(f"worker started; handlers={sorted(HANDLERS)}; requeued {n} stale/failed job(s)"
           f"{f'; obeys busy flag {station!r}' if station else ''}. Stop: interrupt the cell.", flush=True)
-    worker_status.start(sb, HANDLERS, station)
+    worker_status.start(sb, HANDLERS, station, _CONN.get('url'), _CONN.get('key'))
     idle_since = time.time()
     was_paused = False
     while True:
