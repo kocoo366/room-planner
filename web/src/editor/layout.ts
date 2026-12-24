@@ -192,11 +192,11 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     if (meshGroup) meshGroup.visible = on && !gsOn;
     oldBtn.style.display = on && meshGroup && !gsOn ? '' : 'none';
     gsBtn.style.display = on && splatInfo(room) ? '' : 'none';
-    if (on && gsOn) status.textContent = '3DGS 보기: 찍은 그대로의 방이에요 (원래 가구도 함께 보여요). 바닥을 누르면 걸어가요. 치수는 방 모양·메시 기준이에요.';
+    if (on && gsOn) status.textContent = '3DGS 보기: 찍은 그대로의 방이에요 (원래 가구도 함께 보여요). 바닥 누르기나 W·A·S·D로 걷고 E·Q로 위아래. 영상 찍은 높이에서 가장 선명해요.';
     else if (on) status.textContent = meshGroup
-      ? '바닥을 누르면 그 자리로 걸어가요. 방 메시라서 어디서 봐도 흐려지지 않아요. [기존 가구 보이기]로 원래 있던 가구를 켜고 끌 수 있어요.'
-      : '바닥을 누르면 그 자리로 걸어가요. 파란 동그라미 = 사진 찍은 자리 (사진이 가장 정확한 곳).';
-    else if (status.textContent?.startsWith('바닥을 누르면')) status.textContent = '';
+      ? '바닥을 누르거나 W·A·S·D(방향키)로 걸어요. E·Q로 위아래, Shift는 빠르게. [기존 가구 보이기]로 원래 있던 가구를 켜고 끌 수 있어요.'
+      : '바닥을 누르거나 W·A·S·D(방향키)로 걸어요. E·Q로 위아래. 파란 동그라미 = 사진 찍은 자리 (사진이 가장 정확한 곳).';
+    else if (status.textContent?.startsWith('바닥을 누르')) status.textContent = '';
   }
 
   // ---------- room mesh (12/24): structure_* = empty room with photo textures, contents = existing furniture ----------
@@ -453,6 +453,77 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     render();
   }
   topBtn.onclick = () => frameRoom(true);
+
+  // ---------- keyboard walk (12/25 user): WASD / arrows move along the view, E Q / PageUp PageDown up and down,
+  // Shift faster. Only in the inside view, not while typing; stays inside the room and between floor and ceiling.
+  const keys = new Set<string>();
+  const KEYMAP: Record<string, string> = {
+    KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r',
+    KeyE: 'u', PageUp: 'u', KeyQ: 'd', PageDown: 'd',
+  };
+  let keyAnim = 0, keyLast = 0, fast = false;
+  const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
+  function keyStep(now: number) {
+    const dt = Math.min(0.05, (now - keyLast) / 1000);
+    keyLast = now;
+    if (!inside || !room || !keys.size) { keyAnim = 0; return; }
+    const v = fast ? 2.4 : 1.2; // m/s
+    const fwd = controls.target.clone().sub(camera.position);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-8) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const mv = new THREE.Vector3();
+    if (keys.has('f')) mv.add(fwd);
+    if (keys.has('b')) mv.sub(fwd);
+    if (keys.has('r')) mv.add(right);
+    if (keys.has('l')) mv.sub(right);
+    if (mv.lengthSq() > 0) mv.normalize().multiplyScalar(v * dt);
+    mv.y = ((keys.has('u') ? 1 : 0) - (keys.has('d') ? 1 : 0)) * v * 0.6 * dt;
+    const p = camera.position.clone().add(mv);
+    const poly = room.room.floor_polygon;
+    // stay 0.25 m off the walls (12/25 test: walking into a corner ended on the wall line); slide along walls by
+    // keeping the axis that stays clear
+    const clear = (x: number, z: number) => {
+      if (!pointInPolygon([x, z], poly)) return false;
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length];
+        const dx = bx - ax, dz = bz - az;
+        const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / Math.max(dx * dx + dz * dz, 1e-12)));
+        if (Math.hypot(x - ax - t * dx, z - az - t * dz) < 0.25) return false;
+      }
+      return true;
+    };
+    const was = clear(camera.position.x, camera.position.z);
+    if (was && !clear(p.x, p.z)) {
+      if (clear(p.x, camera.position.z)) p.z = camera.position.z;
+      else if (clear(camera.position.x, p.z)) p.x = camera.position.x;
+      else { p.x = camera.position.x; p.z = camera.position.z; }
+    } else if (!was && !pointInPolygon([p.x, p.z], poly)) { p.x = camera.position.x; p.z = camera.position.z; }
+    p.y = Math.min(Math.max(p.y, 0.3), room.room.ceiling_height - 0.1);
+    const d = p.clone().sub(camera.position);
+    camera.position.add(d);
+    controls.target.add(d);
+    controls.update();
+    walkFade();
+    render();
+    keyAnim = requestAnimationFrame(keyStep);
+  }
+  window.addEventListener('keydown', (e) => {
+    const k = KEYMAP[e.code];
+    if (!k || !inside || typing(e.target) || !root.isConnected || root.offsetParent === null) return;
+    e.preventDefault(); // arrows / PageUp would scroll the page
+    fast = e.shiftKey;
+    cancelAnimationFrame(walkAnim);
+    keys.add(k);
+    if (!keyAnim) { keyLast = performance.now(); keyAnim = requestAnimationFrame(keyStep); }
+  });
+  window.addEventListener('keyup', (e) => {
+    const k = KEYMAP[e.code];
+    fast = e.shiftKey;
+    if (k) keys.delete(k);
+  });
+  window.addEventListener('blur', () => keys.clear());
 
   // ---------- furniture models ----------
   const loader = new GLTFLoader();
