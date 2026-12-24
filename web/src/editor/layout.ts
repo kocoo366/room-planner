@@ -253,8 +253,25 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     status.textContent = `3DGS 불러오는 중… (${info.mb ?? '?'} MB${info.splats ? `, 점 ${Math.round(info.splats / 1000)}천 개` : ''})`;
     const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
     if (!gsSpark) { gsSpark = new SparkRenderer({ renderer }); scene.add(gsSpark); }
-    // unbundled SOG (meta.json + webp, scripts/splat_upload.py) or a bundled .sog
-    const mesh = new SplatMesh({ url: outputUrl(info.path), fileType: (info.path.endsWith('.json') ? 'pcsogs' : 'pcsogszip') as never });
+    // unbundled SOG (meta.json + webp, scripts/splat_upload.py: the outputs bucket refuses zips). Spark opens
+    // only the bundled form -> fetch the files and zip them here (stored, no compression), then hand over bytes.
+    let mesh: InstanceType<typeof SplatMesh>;
+    if (info.path.endsWith('.json')) {
+      const { zipSync } = await import('fflate');
+      const base = outputUrl(info.path).replace(/meta\.json$/, '');
+      const metaBytes = new Uint8Array(await (await fetch(outputUrl(info.path))).arrayBuffer());
+      const meta = JSON.parse(new TextDecoder().decode(metaBytes)) as Record<string, { files?: string[] }>;
+      const names = [...new Set(Object.values(meta).flatMap((v) => (v && typeof v === 'object' && Array.isArray(v.files) ? v.files : [])))];
+      const files: Record<string, [Uint8Array, { level: 0 }]> = { 'meta.json': [metaBytes, { level: 0 }] };
+      await Promise.all(names.map(async (n) => {
+        const r = await fetch(base + n);
+        if (!r.ok) throw new Error(`${n}: ${r.status}`);
+        files[n] = [new Uint8Array(await r.arrayBuffer()), { level: 0 }];
+      }));
+      mesh = new SplatMesh({ fileBytes: zipSync(files), fileType: 'pcsogszip' as never, fileName: 'room.sog' });
+    } else {
+      mesh = new SplatMesh({ url: outputUrl(info.path), fileType: 'pcsogszip' as never });
+    }
     await mesh.initialized;
     if (room !== r) { mesh.dispose(); return false; }
     // splats stay in SfM units: the matrix from splat_crop.py puts them in the room plan (room.mesh frame)
@@ -274,6 +291,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     gsOn = on;
     gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
     if (gsObj) gsObj.visible = on;
+    // the floor grid would show through the splats
+    scene.traverse((o) => { if (o instanceof THREE.GridHelper) o.visible = !on; });
     // splats are sorted every frame: run a loop while they are shown, back to on-demand rendering after
     renderer.setAnimationLoop(on ? render : null);
     if (inside) { setInside(true); rebuildShell(); }
@@ -286,7 +305,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     try {
       if (await loadGs(room)) setGs(true);
     } catch (e) {
-      status.textContent = `3DGS를 불러오지 못했어요: ${(e as Error).message}`;
+      status.textContent = `3DGS를 불러오지 못했어요: ${(e as Error)?.message ?? String(e)}`;
+      console.error('3DGS', e);
     } finally {
       gsBtn.disabled = false;
     }
