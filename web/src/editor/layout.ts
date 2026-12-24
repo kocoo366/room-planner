@@ -253,7 +253,8 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     status.textContent = `3DGS 불러오는 중… (${info.mb ?? '?'} MB${info.splats ? `, 점 ${Math.round(info.splats / 1000)}천 개` : ''})`;
     const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
     if (!gsSpark) { gsSpark = new SparkRenderer({ renderer }); scene.add(gsSpark); }
-    const mesh = new SplatMesh({ url: outputUrl(info.path), fileType: 'pcsogszip' as never });
+    // unbundled SOG (meta.json + webp, scripts/splat_upload.py) or a bundled .sog
+    const mesh = new SplatMesh({ url: outputUrl(info.path), fileType: (info.path.endsWith('.json') ? 'pcsogs' : 'pcsogszip') as never });
     await mesh.initialized;
     if (room !== r) { mesh.dispose(); return false; }
     // splats stay in SfM units: the matrix from splat_crop.py puts them in the room plan (room.mesh frame)

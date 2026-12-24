@@ -1,5 +1,7 @@
-"""3DGS option (12/24): upload <work>/splat.sog (splat_crop.ply -> splat-transform) to outputs/<room>/splat.sog
-and write room.splat {path, mb, splats, matrix, ...} (contract addition). The matrix (splat_crop.json) maps
+"""3DGS option (12/24): upload <work>/splat_sog/ (splat_crop.ply -> splat-transform ... splat_sog/meta.json: the
+unbundled SOG = meta.json + webp images, both allowed in the outputs bucket; a bundled .sog is a zip and is
+refused there) to outputs/<room>/splat/ and write room.splat {path (meta.json), mb, splats, matrix, ...}
+(contract addition). The matrix (splat_crop.json) maps
 the splats' SfM units to the room plan, the frame of room.mesh; the web puts it on the splat object.
 
   python scripts/splat_upload.py --tag ceo --layout-room <room id>
@@ -23,18 +25,26 @@ def main():
     ap.add_argument('--layout-room', required=True)
     a = ap.parse_args()
     work = os.path.join(os.environ.get('RP_RECON_DIR', 'C:/dev/rp-data/recon'), a.tag)
-    sog = os.path.join(work, 'splat.sog')
+    sog_dir = os.path.join(work, 'splat_sog')
     info = json.load(open(os.path.join(work, 'splat_crop.json'), encoding='utf-8'))
     if info['layout_room'] != a.layout_room:
         sys.exit(f"splat_crop.json was made for room {info['layout_room']}, not {a.layout_room}")
-    mb = os.path.getsize(sog) / 1e6
-    if mb > MAX_MB:
-        sys.exit(f'splat.sog {mb:.1f} MB > {MAX_MB} MB (bucket limit): decimate first (splat-transform -d 70%)')
-    key = f'{a.layout_room}/splat.sog'
+    files = sorted(f for f in os.listdir(sog_dir) if f.endswith(('.json', '.webp')))
+    if 'meta.json' not in files:
+        sys.exit(f'no meta.json in {sog_dir}: run splat-transform ... {sog_dir}\\meta.json first')
+    sizes = {f: os.path.getsize(os.path.join(sog_dir, f)) / 1e6 for f in files}
+    big = [f for f, v in sizes.items() if v > MAX_MB]
+    if big:
+        sys.exit(f'{big} > {MAX_MB} MB (bucket limit): decimate first (splat-transform -d 70%)')
+    mb = sum(sizes.values())
     sb = align._client(service=True)
-    with open(sog, 'rb') as fh:
-        sb.storage.from_('outputs').upload(key, fh.read(), {'content-type': 'application/octet-stream', 'upsert': 'true'})
-    splat = {'path': f'outputs/{key}', 'mb': round(mb, 2), 'splats': info['kept'], 'matrix': info['matrix'],
+    for f in files:
+        mime = 'application/json' if f.endswith('.json') else 'image/webp'
+        with open(os.path.join(sog_dir, f), 'rb') as fh:
+            sb.storage.from_('outputs').upload(f'{a.layout_room}/splat/{f}', fh.read(), {'content-type': mime, 'upsert': 'true'})
+        print(f'  {f} {sizes[f]:.2f} MB')
+    key = f'{a.layout_room}/splat/meta.json'
+    splat = {'path': f'outputs/{key}', 'format': 'sog-unbundled', 'mb': round(mb, 2), 'splats': info['kept'], 'matrix': info['matrix'],
              'frame': 'room', 'source': f"brush:{info['source']}", 'tag': a.tag, 'made': time.strftime('%Y-%m-%d %H:%M')}
     row = sb.table('rooms').select('room').eq('id', a.layout_room).single().execute().data
     sb.table('rooms').update({'room': {**row['room'], 'splat': splat}}).eq('id', a.layout_room).execute()
