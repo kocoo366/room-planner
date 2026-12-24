@@ -6,9 +6,7 @@ $ErrorActionPreference = 'Continue'
 $repo = 'C:\dev\room-planner'
 Set-Location $repo
 
-Write-Host '[1/3] 최신 코드 받는 중 (git pull)...'
-git -C $repo pull --ff-only
-if ($LASTEXITCODE -ne 0) { Write-Host '  git pull 실패: 아래 작업자는 지금 있는 코드로 켭니다.' -ForegroundColor Yellow }
+Write-Host '[1/3] 최신 코드: start_workers.bat이 이 파일을 열기 전에 받았습니다 (git pull).'
 Write-Host ('  브랜치: ' + (git -C $repo branch --show-current))
 
 Write-Host '[2/3] 방 작업자...'
@@ -34,8 +32,9 @@ if (-not $distro) {
     Write-Host '  이미 켜져 있어 건너뜁니다.'
   } else {
     # 끝의 exec bash: 작업자가 멈추거나 오류가 나도 창이 남아 메시지를 볼 수 있음
-    $wslCmd = 'cd ~/room-planner && git pull --ff-only; ~/rp-venv/bin/python worker/furniture_worker.py; echo; echo "가구 작업자가 멈췄습니다. 위 메시지를 확인하세요."; exec bash'
-    Start-Process wsl.exe -ArgumentList '-d', $distro, '-e', 'bash', '-lc', "`"$wslCmd`""
+    # one argument string, no double quotes inside the bash command (Start-Process splits on them)
+    $wslCmd = 'cd ~/room-planner && git pull --ff-only; ~/rp-venv/bin/python worker/furniture_worker.py; echo; echo 가구 작업자가 멈췄습니다 - 위 메시지를 확인하세요; exec bash'
+    Start-Process wsl.exe -ArgumentList ('-d ' + $distro + ' -e bash -lc "' + $wslCmd + '"')
     Write-Host '  켰습니다 (새 창).'
   }
 }
