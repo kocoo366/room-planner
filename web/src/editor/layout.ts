@@ -237,6 +237,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   type SplatInfo = { path: string; mb?: number; splats?: number; matrix: number[][] };
   const splatInfo = (r: RoomRow | null) => ((r?.room as { splat?: SplatInfo } | undefined)?.splat) ?? null;
   let gsOn = false;
+  let bgSaved: THREE.Color | THREE.Texture | null = null;
   let gsObj: THREE.Object3D | null = null;
   let gsSpark: THREE.Object3D | null = null;
   let gsFor: string | null = null;
@@ -246,6 +247,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     gsObj = gsSpark = null;
     gsFor = null;
   }
+  // dev server only: ?splat=/file.ply (web/public) loads a PLY straight into Spark with room.splat's matrix,
+  // to tell SOG compression apart from the viewer (12/24 'looks foggy')
+  const devPly = import.meta.env.DEV ? new URLSearchParams(location.search).get('splat') : null;
   async function loadGs(r: RoomRow): Promise<boolean> {
     const info = splatInfo(r);
     if (!info) return false;
@@ -256,7 +260,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     // unbundled SOG (meta.json + webp, scripts/splat_upload.py: the outputs bucket refuses zips). Spark opens
     // only the bundled form -> fetch the files and zip them here (stored, no compression), then hand over bytes.
     let mesh: InstanceType<typeof SplatMesh>;
-    if (info.path.endsWith('.json')) {
+    if (devPly) {
+      mesh = new SplatMesh({ url: devPly });
+      status.textContent = `시험: ${devPly} 를 그대로 불러오는 중…`;
+    } else if (info.path.endsWith('.json')) {
       const { zipSync } = await import('fflate');
       const base = outputUrl(info.path).replace(/meta\.json$/, '');
       const metaBytes = new Uint8Array(await (await fetch(outputUrl(info.path))).arrayBuffer());
@@ -291,8 +298,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     gsOn = on;
     gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
     if (gsObj) gsObj.visible = on;
-    // the floor grid would show through the splats
+    // the floor grid would show through the splats; holes (cut or never seen) show the background -> light grey
     scene.traverse((o) => { if (o instanceof THREE.GridHelper) o.visible = !on; });
+    if (on) { bgSaved ??= scene.background; scene.background = new THREE.Color(0xd9dde2); }
+    else if (bgSaved) { scene.background = bgSaved; bgSaved = null; }
     // splats are sorted every frame: run a loop while they are shown, back to on-demand rendering after
     renderer.setAnimationLoop(on ? render : null);
     if (inside) { setInside(true); rebuildShell(); }

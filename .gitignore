@@ -28,3 +28,6 @@ Thumbs.db
 
 # room captures (photos, local only)
 captures/
+
+# local splat tests (web dev server ?splat=)
+web/public/*.ply

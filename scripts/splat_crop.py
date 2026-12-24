@@ -1,6 +1,6 @@
 """3DGS option (12/24, P2/R3): crop a Brush PLY trained on our SfM (splat_prepare.py) to the room.
 
-  python scripts/splat_crop.py --tag ceo --ply <export_15000.ply> --layout-room <room id> [--margin 0.15]
+  python scripts/splat_crop.py --tag ceo --ply <export_15000.ply> --layout-room <room id> [--margin 0.5 --margin-up 0.4]
 
 The splats stay in SfM units (no rewrite of rotations / SH); the script only drops splats outside the room
 (floor polygon + margin, floor .. ceiling) and gives the 4x4 matrix SfM -> the layout room's plan (metres, floor
@@ -97,7 +97,10 @@ def main():
     ap.add_argument('--tag', required=True)
     ap.add_argument('--ply', required=True)
     ap.add_argument('--layout-room', required=True)
-    ap.add_argument('--margin', type=float, default=0.15)
+    # 12/24 user: 0.15 m cut the window frames / outside view and the top of the ceiling (black holes) -> wider
+    ap.add_argument('--margin', type=float, default=0.5, help='kept outside the walls (m)')
+    ap.add_argument('--margin-up', type=float, default=0.4, help='kept above the ceiling (m)')
+    ap.add_argument('--margin-down', type=float, default=0.2, help='kept below the floor (m)')
     ap.add_argument('--check-only', action='store_true', help='only map the SfM points and print the room fit')
     a = ap.parse_args()
     work = os.path.join(os.environ.get('RP_RECON_DIR', 'C:/dev/rp-data/recon'), a.tag)
@@ -109,9 +112,9 @@ def main():
     P = np.stack([data['x'], data['y'], data['z']], 1).astype(float)
     Q = P @ T[:3, :3].T + T[:3, 3]
     keep = (inside(poly, Q[:, 0], Q[:, 2]) | near_edges(poly, Q[:, 0], Q[:, 2], a.margin)) \
-        & (Q[:, 1] > -a.margin) & (Q[:, 1] < ceil + a.margin)
+        & (Q[:, 1] > -a.margin_down) & (Q[:, 1] < ceil + a.margin_up)
     xs, zs = np.asarray(poly)[:, 0], np.asarray(poly)[:, 1]
-    info = {'matrix': T.round(6).tolist(), 'kept': int(keep.sum()), 'total': len(P), 'margin': a.margin,
+    info = {'matrix': T.round(6).tolist(), 'kept': int(keep.sum()), 'total': len(P), 'margin': a.margin, 'margin_up': a.margin_up, 'margin_down': a.margin_down,
             'room_box': [[float(xs.min()), 0, float(zs.min())], [float(xs.max()), ceil, float(zs.max())]],
             'kept_box_p1_p99': [np.percentile(Q[keep], 1, 0).round(2).tolist(), np.percentile(Q[keep], 99, 0).round(2).tolist()] if keep.any() else None,
             'source': os.path.basename(a.ply), 'layout_room': a.layout_room}
