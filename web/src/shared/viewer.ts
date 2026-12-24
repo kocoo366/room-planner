@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 /** Minimal Three.js viewer: meters, Y-up, floor at y=0. Tuned for weak tablet GPUs. */
 export function createViewer(container: HTMLElement) {
-  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'low-power' });
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'default' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   container.appendChild(renderer.domElement);
 

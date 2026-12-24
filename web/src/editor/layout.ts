@@ -311,6 +311,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }
     gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
     if (gsObj) gsObj.visible = on;
+    // splats are fine detail: full device resolution while they show (the viewer caps it at 1.5 for weak tablets)
+    renderer.setPixelRatio(on ? Math.min(window.devicePixelRatio, 2) : Math.min(window.devicePixelRatio, 1.5));
+    renderer.setSize(view.clientWidth, view.clientHeight, false);
     // the floor grid would show through the splats; holes (cut or never seen) show the background -> light grey
     scene.traverse((o) => { if (o instanceof THREE.GridHelper) o.visible = !on; });
     if (on) { bgSaved ??= scene.background; scene.background = new THREE.Color(0xd9dde2); }
