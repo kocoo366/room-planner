@@ -158,8 +158,10 @@ def main():
             if os.path.isdir(a.empty_panos) and (not os.path.exists(vf) or open(vf).read().strip() != str(df.VERSION)):
                 for fn in os.listdir(a.empty_panos):
                     os.remove(os.path.join(a.empty_panos, fn))
-            todo = [sp for sp in a.spots if not os.path.exists(
-                os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg'))]
+            def _stale(sp):  # missing, or the spot photo was replaced after it was made (same name, new fill)
+                ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')
+                return not os.path.exists(ep) or os.path.getmtime(sp) > os.path.getmtime(ep)
+            todo = [sp for sp in a.spots if _stale(sp)]
             if todo:
                 import cv2
                 os.makedirs(a.empty_panos, exist_ok=True)
