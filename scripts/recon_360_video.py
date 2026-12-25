@@ -210,7 +210,8 @@ def main():
                     os.remove(os.path.join(a.empty_panos, fn))
             def _stale(sp):  # missing, or the spot photo was replaced after it was made (same name, new fill)
                 ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')
-                return not os.path.exists(ep) or os.path.getmtime(sp) > os.path.getmtime(ep)
+                return (not os.path.exists(ep) or os.path.getmtime(sp) > os.path.getmtime(ep)
+                        or not os.path.exists(ep[:-4] + '_mask.png'))  # mask added 12/25: older folders make it once
             todo = [sp for sp in a.spots if _stale(sp)]
             if todo:
                 import cv2
@@ -220,7 +221,10 @@ def main():
                     pano = cv2.cvtColor(cv2.imdecode(np.fromfile(sp, np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
                     out, _mask = df.defurnish(pano, seg, lama)
                     ok, buf = cv2.imencode('.jpg', cv2.cvtColor(out, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
-                    buf.tofile(os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg'))
+                    ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')
+                    buf.tofile(ep)
+                    # where the photo was painted out: the texture fills that floor with the clean floor pattern
+                    cv2.imencode('.png', _mask.astype(np.uint8) * 255)[1].tofile(ep[:-4] + '_mask.png')
                     print(f'furniture painted out of {os.path.basename(sp)}', flush=True)
                 del seg, lama
                 with open(vf, 'w') as fh:

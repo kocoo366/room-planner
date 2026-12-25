@@ -644,6 +644,14 @@ def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths
         buf = np.fromfile(empty_paths[stem], np.uint8)
         panos[stem] = cv2.cvtColor(cv2.imdecode(buf, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
     log(f'texture (empty panos): {", ".join(sorted(rigs))}, {next(iter(panos.values())).shape[1]} px wide')
+    masks = {}  # <photo>_empty_mask.png from recon_360_video (where defurnish painted): 3-channel for _paint_panos
+    for stem in rigs:
+        mp = empty_paths[stem][:-4] + '_mask.png'
+        if os.path.exists(mp):
+            mk = cv2.imdecode(np.fromfile(mp, np.uint8), cv2.IMREAD_GRAYSCALE)
+            masks[stem] = cv2.merge([mk, mk, mk])
+    if len(masks) < len(rigs):
+        masks = {}  # every photo needs its mask, or the projection would mix "no mask" with "clean"
     L = np.asarray(layout_poly, float)
     ccw = np.sum(L[:, 0] * np.roll(L[:, 1], -1) - np.roll(L[:, 0], -1) * L[:, 1]) > 0
     H = ceil - floor
@@ -687,7 +695,17 @@ def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths
                 log(f'  floor under the tripod: {share * 100:.0f} % painted from the video')
             except Exception as e:  # never lose the room for this
                 log(f'  floor under the tripod: video paint skipped ({e})')
-        img = _fill(img, mask, log, name[10:])
+        keep = mask
+        if name == 'structure_floor' and masks and os.environ.get('RECON_FLOOR_PATTERN', '1') != '0':
+            # 12/25: floor where furniture was painted out of the photo is a LaMa guess (grey radial smears
+            # under the meeting table, 68 % of that floor) -> filled with the clean floor pattern like unseen
+            # walls; floors are one material
+            g, gh = _paint_panos(P, N, rigs, masks, L)
+            guessed = gh & (g.mean(2) > 127)
+            if (mask & ~guessed).mean() > 0.10 * max(mask.mean(), 1e-9):  # enough clean floor to copy from
+                keep = mask & ~guessed
+                log(f'  floor: {guessed.mean() * 100:.0f} % under painted-out furniture, filled with the clean floor pattern')
+        img = _fill(img, keep, log, name[10:])
         V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
         UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]
         F = T.copy()
