@@ -221,7 +221,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   async function loadMesh(r: RoomRow): Promise<void> {
     const path = meshPath(r);
     if (!path || meshFor === r.id) return;
-    const g = (await new GLTFLoader().loadAsync(outputUrl(path))).scene;
+    // same path every time the mesh is made again: the made stamp in the URL keeps a browser from showing its old copy
+    const made = (r.room as { mesh?: { made?: string } }).mesh?.made;
+    const g = (await new GLTFLoader().loadAsync(outputUrl(path) + (made ? `?v=${encodeURIComponent(made)}` : ''))).scene;
     if (room !== r) { disposeGroup(g); return; }
     // photo textures / vertex colours as they are: unlit (no shading on top of the photographed light)
     g.traverse((o) => {
