@@ -176,8 +176,12 @@ def prepare_spots(sb, cap):
         t = time.time()
         src = os.path.join(cap.folder, f)
         img = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_COLOR)
-        img, boxes = hide_people(img)
+        img, boxes, pm = hide_people(img, return_mask=True)
         cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tofile(os.path.join(out, f))
+        # where people were filled: recon treats it like painted-out furniture (the floor there gets the clean
+        # floor pattern; 12/25 the filled photographer area stayed a grey smear on the meeting-room floor)
+        pm = cv2.resize(pm, (2048, 1024), interpolation=cv2.INTER_NEAREST)
+        cv2.imencode('.png', pm)[1].tofile(os.path.join(out, os.path.splitext(f)[0] + '_people.png'))
         print(f'  {f}: {len(boxes)} person box(es) filled out ({time.time() - t:.0f} s)', flush=True)
     jobs = cap.m['jobs']
     if cap.m.get('upload'):

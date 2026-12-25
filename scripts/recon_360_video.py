@@ -220,6 +220,10 @@ def main():
                 for sp in todo:
                     pano = cv2.cvtColor(cv2.imdecode(np.fromfile(sp, np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
                     out, _mask = df.defurnish(pano, seg, lama)
+                    pp = os.path.splitext(sp)[0] + '_people.png'  # people filled before (video_worker hide_people)
+                    if os.path.exists(pp):
+                        pm = cv2.imdecode(np.fromfile(pp, np.uint8), cv2.IMREAD_GRAYSCALE)
+                        _mask = _mask | (cv2.resize(pm, (_mask.shape[1], _mask.shape[0]), interpolation=cv2.INTER_NEAREST) > 127)
                     ok, buf = cv2.imencode('.jpg', cv2.cvtColor(out, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
                     ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')
                     buf.tofile(ep)

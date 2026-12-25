@@ -147,17 +147,18 @@ def fill(img, mask):
     return np.roll(out, -shift, axis=1)
 
 
-def hide_people(img):
-    """-> (img without people, boxes)."""
+def hide_people(img, return_mask=False):
+    """-> (img without people, boxes) or, return_mask=True, (img, boxes, uint8 mask of what was filled)."""
     boxes = find_people(img)
     if not boxes:
-        return img, []
+        return (img, [], np.zeros(img.shape[:2], np.uint8)) if return_mask else (img, [])
     mask = mask_from(boxes, *img.shape[:2]) | shadow_mask(img, boxes)
     try:
-        return fill_lama(img, mask), boxes
+        out = fill_lama(img, mask)
     except Exception as e:  # LaMa weights missing / no torch jit: smooth OpenCV fill
         print(f'LaMa fill unavailable ({e}); OpenCV fill', flush=True)
-        return fill(img, mask), boxes
+        out = fill(img, mask)
+    return (out, boxes, mask) if return_mask else (out, boxes)
 
 
 if __name__ == '__main__':
