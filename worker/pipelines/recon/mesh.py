@@ -133,6 +133,8 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
         if mk not in masks:
             masks[mk] = cubemap.low_lat_mask(fi, size, cubemap.TRIPOD_MIN_LAT if tripod else cubemap.VIDEO_MIN_LAT)
         d[masks[mk]] = 0
+        if (d > 0).sum() < 200:  # 12/25 meeting room: a face with no depth left (all masked / too near) makes Open3D abort
+            continue
         f = size / 2.0
         K = o3c.Tensor([[f, 0, f], [0, f, f], [0, 0, 1]], o3c.float64)
         Rp = Rc @ R.T

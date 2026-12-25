@@ -167,7 +167,7 @@ def run_recon(sb, cap, ids, extra, reason):
         for line in p.stdout:
             log.write(line)
             log.flush()
-            tail = (tail + [line.rstrip()])[-15:]
+            tail = (tail + [line.rstrip()])[-40:]
             for pre, text in STAGES:
                 if line.startswith(pre) and text != last:
                     last = text
@@ -175,7 +175,10 @@ def run_recon(sb, cap, ids, extra, reason):
                     set_video(sb, ids, status='processing', stage=text)
         p.wait()
     if p.returncode != 0:
-        msg = next((t for t in reversed(tail) if t.strip()), f'exit {p.returncode}')
+        # the real cause: the last error-looking line (laptop_busy prints 'busy flag cleared' after it)
+        lines = [t for t in tail if t.strip() and 'busy flag' not in t]
+        msg = next((t for t in reversed(lines) if 'Error' in t or 'error' in t or t.startswith(('missing', 'mesh needs'))),
+                   lines[-1] if lines else f'exit {p.returncode}')
         raise RuntimeError(msg[:300])
 
 
