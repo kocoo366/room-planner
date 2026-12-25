@@ -56,6 +56,14 @@ def make(work, frame_paths, size, log=print):
     return n
 
 
+def searched(work):
+    """Frame stems searched for people, or None (search off / never ran)."""
+    p = os.path.join(mask_dir(work), 'done.json')
+    if os.environ.get('RECON_PEOPLE', '1') == '0' or not os.path.exists(p):
+        return None
+    return set(json.load(open(p, encoding='utf-8')))
+
+
 def load(work, face_name, shape=None):
     """face_name 'f<k>/<stem>.jpg' -> bool mask (True = person) or None."""
     p = os.path.join(mask_dir(work), face_name[:-4] + '.png')

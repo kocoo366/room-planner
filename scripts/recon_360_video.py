@@ -32,6 +32,13 @@ def _sig(p):
     return [os.path.basename(p), os.path.getsize(p), int(os.path.getmtime(p))]
 
 
+def _select_sig():
+    from pipelines.recon import keyframes as kf
+    if os.environ.get('RECON_KEYFRAMES', '1') == '0':
+        return 'all'
+    return f'motion {kf.PARALLAX_DEG}/{kf.MIN_MATCHES}/{kf.MAX_GAP}/{kf.W_SMALL}'
+
+
 def _check_inputs(work, a, log):
     """The work folder is named by the capture tag, and every step reuses what it finds there (frames, cube faces,
     people masks, COLMAP database/model). 12/25: a spot photo replaced under the same name reused the old results ->
@@ -43,7 +50,8 @@ def _check_inputs(work, a, log):
     twin = vids[0].replace('_00_', '_10_')
     if twin != vids[0] and os.path.exists(twin):
         vids.append(twin)
-    now = {'video': [_sig(p) for p in vids], 'fps': a.fps, 'face': a.face, 'spots': sorted(_sig(p) for p in a.spots)}
+    now = {'video': [_sig(p) for p in vids], 'fps': a.fps, 'face': a.face, 'spots': sorted(_sig(p) for p in a.spots),
+           'select': _select_sig()}
     p = os.path.join(work, 'inputs.json')
     old = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else None
 
@@ -59,8 +67,9 @@ def _check_inputs(work, a, log):
         if old.get('video') != now['video'] or old.get('fps') != now['fps']:
             why = 'video'
             rm('frames', 'images', 'people', 'empty', *colmap_part)
-        elif old.get('face') != now['face']:
-            why = 'face size'
+        elif old.get('face') != now['face'] or old.get('select') != now['select']:
+            # COLMAP reads every face in images/: frames left there from another selection would join it
+            why = 'face size' if old.get('face') != now['face'] else 'frame selection'
             rm('images', 'people', *colmap_part)
         else:
             why = 'spot photos'
@@ -157,24 +166,40 @@ def main():
     else:
         video = sfm.extract_frames(ffmpeg, a.video, frames_dir, a.fps, 3072, log)
     print(f'frames: {len(video)} sharp ({time.time() - t0:.0f} s)', flush=True)
+    all_video = list(video)
+    from pipelines.recon import keyframes as kf
+    if os.environ.get('RECON_KEYFRAMES', '1') != '0':
+        # 12/25: frames by how far the camera moved, not by time (slow / stopped parts made duplicates)
+        video = kf.motion_keyframes(frames_dir, video, log=lambda m: print(m, flush=True))
     spot_names = [f's{os.path.splitext(os.path.basename(p))[0].split("_")[-1]}' for p in a.spots]
-    paths = {os.path.splitext(n)[0]: os.path.join(frames_dir, n) for n in video}
-    paths.update(dict(zip(spot_names, a.spots)))
-    sfm.write_faces(paths, os.path.join(work, 'images'), a.face)
-    print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
-    # 12/25: people (the photographer, reflections) found in every video frame before SfM/mesh/texture use them
-    people_mod.make(work, {os.path.splitext(n)[0]: os.path.join(frames_dir, n) for n in video}, a.face,
-                    log=lambda m: print(m, flush=True))
-
-    vids = [os.path.splitext(n)[0] for n in video]
-    print(f'COLMAP: features -> matching -> {a.mapper} mapper (no output until each step ends; see recon.log)', flush=True)
-    rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log, gpu=gpu, mapper=a.mapper)
-    images = sfm.read_images(rec['model_txt'])
-    poses = sfm.frame_poses(images)
-    reg_v = sum(1 for v in vids if v in poses)
-    reg_s = [s for s in spot_names if s in poses]
-    print(f'models: {rec["models"]}, video frames registered {reg_v}/{len(vids)}, spots {len(reg_s)}/{len(spot_names)}'
-          f', times {rec["times"]} ({time.time() - t0:.0f} s)', flush=True)
+    for attempt in (1, 2):
+        paths = {os.path.splitext(n)[0]: os.path.join(frames_dir, n) for n in video}
+        paths.update(dict(zip(spot_names, a.spots)))
+        sfm.write_faces(paths, os.path.join(work, 'images'), a.face)
+        print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
+        vids = [os.path.splitext(n)[0] for n in video]
+        print(f'COLMAP: features -> matching -> {a.mapper} mapper (no output until each step ends; see recon.log)', flush=True)
+        rec = sfm.reconstruct(colmap, work, a.face, vids, spot_names, log, gpu=gpu, mapper=a.mapper)
+        images = sfm.read_images(rec['model_txt'])
+        poses = sfm.frame_poses(images)
+        reg_v = sum(1 for v in vids if v in poses)
+        reg_s = [s for s in spot_names if s in poses]
+        print(f'models: {rec["models"]}, video frames registered {reg_v}/{len(vids)}, spots {len(reg_s)}/{len(spot_names)}'
+              f', times {rec["times"]} ({time.time() - t0:.0f} s)', flush=True)
+        if attempt == 2 or len(video) == len(all_video) or (reg_v >= 0.9 * len(vids) and len(reg_s) == len(spot_names)):
+            break
+        # fewer frames did not hold together: every sharp frame, as before 12/25 (the safety net for step 1)
+        print('keyframes: the model did not hold together with fewer frames -> again with every sharp frame', flush=True)
+        import shutil
+        for n in ('images', 'database.db', 'matched', 'pairs.txt', 'rig.json', 'sparse', 'sparse_global'):
+            q = os.path.join(work, n)
+            shutil.rmtree(q) if os.path.isdir(q) else (os.remove(q) if os.path.exists(q) else None)
+        video = all_video
+        with open(os.path.join(work, 'inputs.json'), encoding='utf-8') as fh:
+            st = json.load(fh)
+        st['select'] = 'all (fallback)'
+        with open(os.path.join(work, 'inputs.json'), 'w', encoding='utf-8') as fh:
+            json.dump(st, fh, indent=1)
 
     res = align.solve(poses, sfm.read_points(rec['model_txt']), vids, spot_names, a.tripod, a.rooms)
     res.update({'video': os.path.basename(a.video or a.insv), 'source': 'insv' if a.insv else 'mp4', 'frames': len(vids), 'frames_registered': reg_v,
@@ -186,8 +211,18 @@ def main():
     if a.mesh:
         if 'plan_from_sfm' not in res:
             sys.exit('mesh needs the reference room (--rooms) for the plan frame')
+        # 12/25: mesh frames by position (a second lap / standing still adds frames next to used ones), and the
+        # people search only on those frames (it ran on every frame before: ~400 s for 255 frames)
+        order = [v for v in vids if v in poses]
+        if os.environ.get('RECON_KEYFRAMES', '1') != '0' and res.get('scale_m_per_unit'):
+            mesh_frames = kf.spread_by_position(order, {v: poses[v][1] for v in order}, res['scale_m_per_unit'])
+        else:
+            mesh_frames = order[::a.mesh_step]
+        print(f'mesh frames: {len(mesh_frames)} of {len(order)} registered (none within {kf.MIN_DIST_M} m of another)', flush=True)
+        people_mod.make(work, {v: os.path.join(frames_dir, v + '.jpg') for v in mesh_frames}, a.face,
+                        log=lambda m: print(m, flush=True))
         mr = mesh_mod.build(work, rec['model_txt'], res['plan_from_sfm'], res['ceiling_m'], os.path.join(work, 'mesh.glb'),
-                            step=a.mesh_step, infer_px=a.mesh_infer_px or None,
+                            frames=mesh_frames, infer_px=a.mesh_infer_px or None,
                             spots=[k for k, v in res.get('spots', {}).items() if v.get('pose_ok')])
         res['mesh'] = mr
         print('mesh', json.dumps(mr, ensure_ascii=False))

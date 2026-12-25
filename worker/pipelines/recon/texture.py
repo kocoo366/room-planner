@@ -352,6 +352,9 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
     frames = _frames(work, txt, M, set(spots_ok))
     if not pano_paths:
         frames = [f for f in frames if not f[0].startswith('f5/')]
+    searched = people.searched(work)  # 12/25: people are searched on the mesh frames only: paint from those
+    if searched is not None:
+        frames = [f for f in frames if not f[0].split('/')[1].startswith('v') or f[0].split('/')[1][:-4] in searched]
     log(f'texture: {len(frames)} photos ({sum(1 for f in frames if f[0].split("/")[1].startswith("s"))} from tripod spots)')
     if not frames:
         raise RuntimeError('no video frames in the model')

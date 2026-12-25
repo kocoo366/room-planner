@@ -49,7 +49,7 @@ def read_model(txt: str):
 
 def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, log=print, step: int = 1,
           voxel: float = 0.04, max_depth: float = 10.0, infer_px: int | None = None, max_faces: int = 400_000,
-          spots=(), depth_dir: str | None = None) -> dict:
+          spots=(), depth_dir: str | None = None, frames=None) -> dict:
     """spots: tripod photo names (s020 ...) to fuse too, only those whose pose passed align's checks.
     depth_dir (12/24, method 3): depth rendered from the trained 3DGS by Brush export-depth (manifest.json +
     depth/*.npy camera z + alpha/*.npy, images named f0_v0001.jpg) instead of the depth model; same rescale to
@@ -64,7 +64,8 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
         raise RuntimeError('plan_from_sfm is a reflection: the mesh would be mirrored')
     t = M[:, 3]
     imgs, pts = read_model(txt)
-    frames = sorted({n.split('/')[1][:-4] for n in imgs if n.split('/')[1].startswith('v')})[::step]
+    if frames is None:  # frames: the stems to fuse (12/25: chosen by position); else every step-th registered one
+        frames = sorted({n.split('/')[1][:-4] for n in imgs if n.split('/')[1].startswith('v')})[::step]
     keep = set(frames) | set(spots)
     size = None
     import open3d.core as o3c
