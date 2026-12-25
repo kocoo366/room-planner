@@ -28,6 +28,55 @@ EXT = 'C:/dev/_ext'
 MESH_MAX_MB = 15.0  # section 3 exception: room mesh GLB <= 15 MB in outputs
 
 
+def _sig(p):
+    return [os.path.basename(p), os.path.getsize(p), int(os.path.getmtime(p))]
+
+
+def _check_inputs(work, a, log):
+    """The work folder is named by the capture tag, and every step reuses what it finds there (frames, cube faces,
+    people masks, COLMAP database/model). 12/25: a spot photo replaced under the same name reused the old results ->
+    inputs.json records name/size/mtime of the inputs; when they differ, what was made from them is removed first.
+    Video or fps changed -> everything; face size -> faces and everything after; only spot photos -> spot faces and
+    the COLMAP part. Folders made before this check have no inputs.json: nothing is removed, the stamp is written."""
+    import shutil
+    vids = [a.insv or a.video]
+    twin = vids[0].replace('_00_', '_10_')
+    if twin != vids[0] and os.path.exists(twin):
+        vids.append(twin)
+    now = {'video': [_sig(p) for p in vids], 'fps': a.fps, 'face': a.face, 'spots': sorted(_sig(p) for p in a.spots)}
+    p = os.path.join(work, 'inputs.json')
+    old = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else None
+
+    def rm(*names):
+        for n in names:
+            q = os.path.join(work, n)
+            if os.path.isdir(q):
+                shutil.rmtree(q)
+            elif os.path.exists(q):
+                os.remove(q)
+    if old is not None and old != now:
+        colmap_part = ['database.db', 'matched', 'pairs.txt', 'rig.json', 'sparse', 'sparse_global', 'mesh.glb']
+        if old.get('video') != now['video'] or old.get('fps') != now['fps']:
+            why = 'video'
+            rm('frames', 'images', 'people', 'empty', *colmap_part)
+        elif old.get('face') != now['face']:
+            why = 'face size'
+            rm('images', 'people', *colmap_part)
+        else:
+            why = 'spot photos'
+            img = os.path.join(work, 'images')
+            if os.path.isdir(img):  # spot faces are images/f<k>/s<nnn>.jpg; video frames are v<nnnn>.jpg
+                for d in os.listdir(img):
+                    for f in (os.listdir(os.path.join(img, d)) if os.path.isdir(os.path.join(img, d)) else []):
+                        if f.startswith('s'):
+                            os.remove(os.path.join(img, d, f))
+            rm(*colmap_part)
+        print(f'inputs changed ({why}): results made from the old ones removed', flush=True)
+        log.write(f'inputs changed ({why}): {old} -> {now}\n')
+    with open(p, 'w', encoding='utf-8') as fh:
+        json.dump(now, fh, indent=1)
+
+
 def upload_mesh(work, res, layout_id, tag):
     """room_split.glb (mesh frame = reference spot plan) -> the layout room's plan, floor at y 0 ->
     outputs/<layout room>/mesh.glb + room.mesh (contract addition 12/24). Nodes: structure_* (empty room,
@@ -91,6 +140,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     log = open(os.path.join(work, 'recon.log'), 'a', encoding='utf-8')
     t0 = time.time()
+    _check_inputs(work, a, log)
     for exe in (ffmpeg, colmap):
         if not os.path.exists(exe):
             sys.exit(f'missing {exe}: run worker/setup_recon.ps1 (or set FFMPEG_EXE / COLMAP_EXE)')
