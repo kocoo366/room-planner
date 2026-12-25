@@ -39,6 +39,7 @@ STAGES = [  # recon_360_video.py output line prefix -> what the web shows
     ('models:', '지점 위치 맞추는 중'),
     ('mesh ', '방 3D 메시 만드는 중'),
     ('published', '지점 위치 저장'),
+    ('furniture painted', '사진에서 가구 지우는 중'),
     ('empty panos', '빈 방 만드는 중'),
     ('split', '메시 올리는 중'),
     ('uploaded', '마무리 중'),

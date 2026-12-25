@@ -148,6 +148,25 @@ def main():
         if not os.path.exists(mp):
             sys.exit('no mesh.glb yet: run with --mesh first')
         empty = {}
+        if not a.empty_panos and a.spots and os.environ.get('RECON_DEFURNISH', '1') != '0':
+            # 12/25: the CEO office walls were painted from tripod photos with the furniture painted out
+            # (scripts/defurnish_pano.py by hand); the automatic flow skipped it and painted from video frames
+            # (patchy walls, table/chair outlines on the wall) -> do it here for every run
+            a.empty_panos = os.path.join(work, 'empty')
+            todo = [sp for sp in a.spots if not os.path.exists(
+                os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg'))]
+            if todo:
+                import cv2
+                from pipelines.recon import defurnish as df
+                os.makedirs(a.empty_panos, exist_ok=True)
+                seg, lama = df.Segmenter(), df.Inpainter()
+                for sp in todo:
+                    pano = cv2.cvtColor(cv2.imdecode(np.fromfile(sp, np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+                    out, _mask = df.defurnish(pano, seg, lama)
+                    ok, buf = cv2.imencode('.jpg', cv2.cvtColor(out, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
+                    buf.tofile(os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg'))
+                    print(f'furniture painted out of {os.path.basename(sp)}', flush=True)
+                del seg, lama
         if a.empty_panos:
             for sn, sp in zip(spot_names, a.spots):
                 ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')
