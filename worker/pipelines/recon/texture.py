@@ -552,8 +552,87 @@ def _paint_panos(P, N, rigs, panos, L, skip=None):
     return out.reshape(h, w, 3), have.reshape(h, w)
 
 
-def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths, log=print):
-    """-> list of (name, textured trimesh) for floor, ceiling and every wall, from defurnished tripod panos."""
+TRIPOD_FLOOR_LAT = -58.0  # deg: floor below this from a tripod camera = legs / shadow, painted out of every photo
+
+
+def _video_floor(work, txt, M, mesh_path, layout_poly, floor, ceil, contents, P, N, log=print):
+    """Floor texels P from the video frames only (the photographer is cut out: VIDEO_MIN_LAT + people masks;
+    furniture hides what it covers: mesh + kept furniture as occluders). -> (img, mask)."""
+    import open3d as o3d
+    frames = _frames(work, txt, M)  # no spots_ok: video frames only
+    if not frames:
+        return None, None
+    size = cv2.imread(os.path.join(work, 'images', frames[0][0])).shape[1]
+    mesh = o3d.io.read_triangle_mesh(mesh_path)
+    depths = _ray_depths(_occluders(mesh, layout_poly, floor, ceil, contents, log), frames, size)
+    cache = {}
+
+    def images(name):
+        if name not in cache:
+            if len(cache) > 400:
+                cache.clear()
+            cache[name] = cv2.cvtColor(cv2.imread(os.path.join(work, 'images', name)), cv2.COLOR_BGR2RGB)
+        return cache[name]
+    pcache = {}
+
+    def pmask(name):
+        if name not in pcache:
+            pcache[name] = people.load(work, name)
+        return pcache[name]
+    bad = None
+    if contents is not None and len(contents.vertices):
+        from scipy.spatial import cKDTree
+        low = contents.vertices[contents.vertices[:, 1] < floor + 0.8]
+        if len(low):
+            dd, _ = cKDTree(low[:, [0, 2]]).query(P.reshape(-1, 3)[:, [0, 2]], distance_upper_bound=FLOOR_MARGIN)
+            bad = np.isfinite(dd)
+    img, mask = _paint(P, N, frames, depths, images, size, 0.08, bad, pmask=pmask)
+    seen = mask.copy()
+    if mask.any():
+        lum = img.mean(2)
+        mask &= ~(lum < 0.8 * np.median(lum[mask]))  # chair legs, cables, shadows
+    _video_floor.last = {'seen': seen, 'bad': None if bad is None else bad.reshape(mask.shape)}
+    return img, mask
+
+
+def _tripod_floor(img, have, P, rigs, floor, video, txt, M, layout_poly, ceil, log):
+    """12/25: under every tripod spot the photo shows the tripod legs and shadow -> that floor was always a
+    LaMa guess (the blue-grey smear in the meeting room). The walk-through video saw that floor (no tripod
+    there while filming): paint it from the video frames, colour-matched to the photo floor around it."""
+    work, mesh_path, contents = video
+    r_lat = math.tan(math.radians(90 + TRIPOD_FLOOR_LAT))  # horizontal radius per metre of camera height
+    Q = P.reshape(-1, 3)
+    zone = np.zeros(len(Q), bool)
+    for Rp, tp in rigs.values():
+        C = -Rp.T @ tp
+        zone |= np.hypot(Q[:, 0] - C[0], Q[:, 2] - C[2]) < (C[1] - floor) * r_lat
+    zone = zone.reshape(have.shape)
+    if not zone.any():
+        return img, 0.0
+    vimg, vmask = _video_floor(work, txt, M, mesh_path, layout_poly, floor, ceil, contents, P,
+                               np.array([0, 1.0, 0]), log)
+    if vimg is None:
+        return img, 0.0
+    use = zone & vmask
+    dbg = _video_floor.last
+    log(f'  tripod floor zones {zone.sum() / RES ** 2:.2f} m2: video sees {(zone & dbg["seen"]).mean() / max(zone.mean(), 1e-9) * 100:.0f} %'
+        f', next to furniture {0 if dbg["bad"] is None else (zone & dbg["bad"]).mean() / max(zone.mean(), 1e-9) * 100:.0f} %'
+        f', dark left out {(zone & dbg["seen"] & ~vmask).mean() / max(zone.mean(), 1e-9) * 100:.0f} %')
+    ref = have & ~zone & vmask  # floor both the photo and the video saw: colour match
+    if use.sum() < 100 or ref.sum() < 500:
+        return img, 0.0
+    a, b = img[ref].astype(np.float32), vimg[ref].astype(np.float32)
+    gain = np.clip(np.median(a, 0) / np.maximum(np.median(b, 0), 1), 0.6, 1.6)
+    vid = np.clip(vimg.astype(np.float32) * gain, 0, 255)
+    alpha = cv2.GaussianBlur(use.astype(np.float32), (0, 0), 4)
+    alpha = np.where(use, np.clip(alpha * 2, 0, 1), 0)[..., None]  # soft edge inside the zone
+    out = np.clip(img * (1 - alpha) + vid * alpha, 0, 255).astype(np.uint8)
+    return out, use.sum() / max(zone.sum(), 1)
+
+
+def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths, log=print, video=None):
+    """-> list of (name, textured trimesh) for floor, ceiling and every wall, from defurnished tripod panos.
+    video = (work, full mesh path, contents mesh): the floor under the tripods is painted from the video."""
     import trimesh
     from PIL import Image
     M = np.asarray(plan_from_sfm, float)
@@ -602,6 +681,12 @@ def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths
     for name, y, N in (('structure_floor', floor, np.array([0, 1.0, 0])), ('structure_ceiling', ceil, np.array([0, -1.0, 0]))):
         P = np.stack(np.broadcast_arrays(xs[None, :], np.full((h, w), y), zs[:, None]), -1)
         img, mask = _paint_panos(P, N, rigs, panos, L)
+        if name == 'structure_floor' and video is not None and os.environ.get('RECON_TRIPOD_FLOOR', '1') != '0':
+            try:
+                img, share = _tripod_floor(img, mask, P, rigs, floor, video, txt, M, layout_poly, ceil, log)
+                log(f'  floor under the tripod: {share * 100:.0f} % painted from the video')
+            except Exception as e:  # never lose the room for this
+                log(f'  floor under the tripod: video paint skipped ({e})')
         img = _fill(img, mask, log, name[10:])
         V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
         UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]

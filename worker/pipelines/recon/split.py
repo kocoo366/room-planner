@@ -374,7 +374,8 @@ def split(mesh_path: str, out_glb: str, path_xz, log=print, layout_poly=None, ph
                 offs[i_] = wall_check[k_]['mesh_offset_m']
             k_ += 1
         if len(photos) > 5 and photos[5]:  # defurnished tripod panos (12/24): empty-room textures from the photos
-            textured = texture.build_panos(photos[1], photos[2], layout_poly, floor, ceil, photos[3], photos[5], log)
+            textured = texture.build_panos(photos[1], photos[2], layout_poly, floor, ceil, photos[3], photos[5], log,
+                                           video=(photos[0], mesh_path, contents))
         else:
             textured = texture.build(photos[0], photos[1], photos[2], mesh_path, layout_poly, floor, ceil, log, offs,
                                      photos[3] if len(photos) > 3 else (), photos[4] if len(photos) > 4 else None, contents)
