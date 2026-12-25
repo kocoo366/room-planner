@@ -99,3 +99,47 @@ Limits:
 
 - One item only. Limit: items that touch or overlap others (a table surrounded by chairs, things on top) come out as one blob; the outline check then falls back to the rough box.
 
+## Room mesh: method 1 vs method 3 (12/24, CEO office, branch recon)
+
+Same SfM poses, same TSDF fusion (4 cm voxels, seen >= 3 times); only the depth differs. Measured against the checked auto room outline (2.30 x 7.05 m, ceiling 2.80 m) by `scripts/mesh_compare.py`.
+
+| | method 1: MoGe-2 depth | method 3: depth from the 3DGS (Brush export-depth) |
+|---|---|---|
+| wall cover (mesh within 10 cm of the wall area) | **66 %** | 41 % |
+| wall deviation, median / p90 | **0.09 / 0.31 m** | 0.19 / 0.35 m |
+| mesh points > 0.3 m outside the room | **28 %** | 46 % |
+| floor spread (sd) | 0.14 m | 0.15 m |
+| ceiling | **2.77 m** | 2.91 m |
+| GLB | 4.5 MB | 8.7 MB |
+
+Method 1 stays the default. The 3DGS depth came out ~10 % short (semi-transparent splats in front of surfaces) and floaters became mesh (extent 11 x 22 m). The 3DGS used was trained 15k steps at 768 px from a video held at ~2.2 m; it is sharp only near that height.
+
+## Video processing speed: frames by camera motion (12/26, meeting room, branch recon)
+
+Meeting-room walk-through video (12/24, 85 s, 255 sharp frames at 3 fps), one tripod photo (1.4 m), 집 PC (RTX 2060). Before = every frame (mesh every frame); after = `recon/keyframes.py` (parallax after rotation >= 1.5 deg, >= 120 shared ORB features, <= 4 skipped; mesh frames >= 0.12 m apart). Times from 집 PC's video_worker.log.
+
+| step (s) | before | after |
+|---|---|---|
+| SDK frames | 161 (first run) | 10 (reused) |
+| frame selection | - | ~12 |
+| cube faces | ~1 | ~7 |
+| COLMAP features / matching (pairs) / global mapper | 23 / 67 (54,994) / 64 | 12 / 25 (19,326) / 19 |
+| people search | ~400 (255 frames) | ~115 (77 frames) |
+| mesh (MoGe depth + TSDF) | 647 (1,280 faces) | 201 (386 faces) |
+| empty photo + textures + upload | ~41 | ~45 |
+| **total from scratch** | **~1,420 (24 min)** | **~600 (10 min, estimate: this run + SDK 161 s)** |
+| total of the actual run | 859 (COLMAP again, rest reused) | **452** (SDK frames reused) |
+
+People search time = total minus the logged steps (not logged by itself).
+
+| frames / quality | before | after |
+|---|---|---|
+| extracted / kept / registered / mesh / people searched | 255 / 255 / 255 / 255 / 255 | 255 / 129 / 129 / 77 / 77 |
+| tripod photo registered / safety fallback | yes / - | yes / not needed |
+| scale spread, ceiling | 0.0 %, 2.823 m | 0.0 %, 2.82 m |
+| up direction spread, median / max | 0.68 / 1.82 deg | 0.66 / 1.80 deg |
+| wall vs mesh offset (4.28 / 3.60 / 4.28 / 3.61 m walls) | -0.05 / 0.12 / 0.32 / 0.06 m | -0.04 / 0.11 / 0.29 / 0.03 m |
+| mesh triangles / existing furniture (contents) | 208,301 / 18,437 | 152,265 / 18,834 |
+| spacing of kept frames, median / max | 0.08 / 0.12 m | 0.16 / 0.37 m |
+
+Side-by-side images (walls/floor/ceiling texture, 4 inside views, [기존 가구 보이기] views) showed no visible loss; the user checked them. Fewer mesh triangles = less of the corridor outside the glass wall. Calibration note: on white walls adjacent frames share only ~341 ORB matches (median), so a 250 floor kept 217/255 frames; 120 is used.
