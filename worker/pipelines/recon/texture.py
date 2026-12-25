@@ -681,7 +681,7 @@ def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths
     for name, y, N in (('structure_floor', floor, np.array([0, 1.0, 0])), ('structure_ceiling', ceil, np.array([0, -1.0, 0]))):
         P = np.stack(np.broadcast_arrays(xs[None, :], np.full((h, w), y), zs[:, None]), -1)
         img, mask = _paint_panos(P, N, rigs, panos, L)
-        if name == 'structure_floor' and video is not None and os.environ.get('RECON_TRIPOD_FLOOR', '1') != '0':
+        if name == 'structure_floor' and video is not None and os.environ.get('RECON_TRIPOD_FLOOR', '0') == '1':
             try:
                 img, share = _tripod_floor(img, mask, P, rigs, floor, video, txt, M, layout_poly, ceil, log)
                 log(f'  floor under the tripod: {share * 100:.0f} % painted from the video')
