@@ -5,6 +5,7 @@
 - Insta360 X4 Air on a 1.4 m tripod (room and furniture capture).
 - Laptop (home, RTX 2060): browser for the app, `import_360.py`, room worker (`worker/local_worker.py`).
 - Furniture 3D: Colab free T4 (`worker/worker.ipynb`), or the home laptop in WSL2 (`worker/furniture_worker.py`, TRELLIS 512, setup 12/22). Only one of the two at a time.
+- 사무실 PC (optional, branch recon until the merge): the camera is plugged in here; `import_360.py` sends the walk-through video (.insv) + tripod photos to 집 PC by Syncthing (`C:\dev\rp-video`), 집 PC's video worker makes the room mesh (meeting room ~10 min).
 - Phone (optional): furniture photo.
 - Tablet T20: secondary only (viewer). Decided 12/21.
 
@@ -21,7 +22,8 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 3. **App**: open the URL, check the header sha = latest commit. Top bar ⚙ → [연결 테스트] → ping comes back "done".
 4. **Camera**: charged, in-camera stitching ON, tripod at 1.4 m. USB mode "file transfer" for room import (never install the WinUSB driver on 2E1A:1005).
 5. **Prepared data** (fallback if live capture fails): meeting room 2 (3 spots, merged 3.60 x 4.25 m, glass door found), the U lounge merge (f2803d67), furniture: air purifier from a tripod 360 photo (42.5 x 25 x 65 cm vs real 45 x 24 x 63), meeting chair.
-6. No people in the photos (delete or re-shoot).
+6. No people in the photos (delete or re-shoot). With the video flow: `import_360.py --hide-people` fills people + shadows on 집 PC (video worker on) and uploads only the filled copies.
+7. Video flow (recon): 집 PC desktop [작업자 켜기] after any code update (the video worker runs the code it started with); Syncthing running on both PCs; capture hint: one slow lap + once through the middle.
 
 ## Scenario (about 10 min)
 1. **Landing → home "내 공간"**: the landing page shows the three steps; [시작하기] → home: "만드는 중" (jobs in progress and which worker they need), **배치한 방** first (plan with furniture footprints → step 3), room cards (size, area, ceiling, date; sort), my furniture (tap = detail: rename, resize without a new model). Lists are paged.
@@ -77,7 +79,8 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 - HorizonNet, BiRefNet and TRELLIS.2 are MIT. Grounding DINO tiny (doors/windows) is Apache-2.0.
 - TRELLIS.2's DINOv3 conditioner is under the DINOv3 License (gated).
 - MoGe-2 weights are **CC BY-NC-SA 4.0 (non-commercial only)**. They are used in a separate module (`worker/pipelines/depth_check.py`) and must be replaced before any commercial use.
-- Photos with people are not uploaded.
+- Photos with people are not uploaded. Walk-through videos are never uploaded (PC to PC by Syncthing, MPL).
+- Insta360 MediaSDK (video frames) stays outside the repo, like the camera SDK.
 
 ## If something fails during the demo
 - A job stays `pending` ("만드는 중" says which worker): start that worker again (worker/README.md).
@@ -86,3 +89,5 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 - Room shape is wrong: fix it in **1 모양 확인** (move a wall or type its length). This manual fallback is designed into the app.
 - Furniture size looks wrong: type the sizes in the 가구 추가 form before [3D 가구 만들기] (typed values are used as they are).
 - Live capture fails: use the prepared rooms/furniture (checklist 5).
+- Room mesh not made after a video was sent: the room card says "3D 메시 만드는 중" while 집 PC works; nothing happens -> 집 PC: is "영상 작업자 (집 PC)" open and Syncthing running? Close it and click [작업자 켜기]; send again from 사무실 PC (a new send is processed again).
+- The page shows an old mesh: Ctrl + Shift + R.

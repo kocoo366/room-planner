@@ -118,7 +118,7 @@
 
 ---
 
-## 8. 상태 판정 표 (12/23 Claude Code 판정, 12/25 갱신)
+## 8. 상태 판정 표 (12/23 Claude Code 판정, 12/26 갱신)
 
 > 경로 메모: `plan/` 폴더는 없고 문서는 `docs/`에 있습니다. 저장소의 고도화 계획은 결정 D1~D8, 15절 = 참고 링크라서 "D9·15절 집 PC 중심 구조 명세"는 저장소에 없습니다(S3·D4 근거).
 
@@ -126,6 +126,7 @@
 |---|---|---|---|
 | G0 | 완료 | OOOSplat, 대표이사실 23.9 s: 144/144 등록, 학습 6분 17초, 1,096,196 스플랫, 전체 11분 40초 (CLAUDE.md §10, 커밋 caefe5e·978495d) | 수치는 기록돼 있음. 화질 스크린샷만 보류. 파일럿은 회의실이 아니라 대표이사실 |
 | G1 | 일부 | `recon` 브랜치 3aac1ea + c952e3f: `scripts/recon_360_video.py`, `worker/pipelines/recon/{cubemap,sfm,align}.py`, `worker/setup_recon.ps1` | 12/23: COLMAP GPU 자동 감지, `RECON_ENABLED=1`일 때만 실행, 집 PC에 COLMAP CUDA + FFmpeg 설치됨(사용자). 집 PC GPU 실행은 라운지 OOOSplat 끝난 뒤. 12/24: Brush는 OOOSplat의 `brush_app.exe`(CLI)로 실행, 앞뒤 단계 스크립트 `splat_prepare.py`·`splat_crop.py`·`splat_upload.py`. 한 명령으로 묶는 자동화는 없음 |
+| G1+ | 완료(12/25~26, `recon`) | `worker/video_worker.py`, `import_360.send_video`, `recon/{people,keyframes}.py`, `pipelines/hide_people.py` | 영상 → 방 메시 자동(Syncthing, 손 단계 없음), 장면 고르기로 회의실 처음부터 약 24분 → 약 10분 |
 | G2 | 완료(12/24) | 대표이사실 3지점 등록, 방향 잔차 ≤ 1.1°; 합치기 화면이 `recon_pose`에서 시작(`pose_source`), 걸은 경로 조건; '자동' 모양 + 거리 가중 투표로 대표이사실 자동 합침(23222380) | 라운지 본실 2장은 영상 등록 실패 → 걸은 경로로 배치 |
 | G2b | 일부(12/24) | 방 메시(MoGe-2 + TSDF) + 벽별 메시 어긋남 검사(`split.py` wall_check) | 자동 이동 없이 보여 주기만(자를 순서대로). 대표이사실 자동 합침은 모든 벽 9 cm 이내 |
 | G3 | 완료(12/24, `recon`) | Spark 2.4.0(MIT), `web/src/editor/layout.ts` [3DGS로 보기], 대표이사실 SPZ 31.2 MB | 걷기 기본은 방 메시, 3DGS는 선택 옵션. SOG는 Spark에서 흐려져 SPZ 사용, 잘라내기 안 함, 영상 높이에서 보기. 사용자 확인: 원본처럼 보임 |
@@ -133,7 +134,7 @@
 | G5 | 일부(12/24) | `scripts/mesh_compare.py`: 방법 1 vs 3 (벽 채움 66 % 대 41 %, 벽 어긋남 0.09 대 0.19 m) | 방법 1 유지. 3DGS 자체의 통과 기준 측정은 안 함 |
 | R1 | 일부 | = G2 | |
 | R2 | 일부 | `depth_check.py`(MoGe-2), `room_layout.prune_false_corners` | SfM 기반 교정 없음. 022 기둥 오인은 SfM 점으로 손 확인만 |
-| R3 | 일부(12/24) | `recon/split.py`(구조/가구 분리), `recon/defurnish.py`(가구 지운 사진) + `texture.build_panos`, 웹 [기존 가구 보이기/숨기기] | 빈 방 메시·숨기기 버튼 완료. 3DGS 자르기는 화질이 나빠져 **하지 않기로 결정**(12/24 사용자). 12/23 사용자 결정: 마감 전에 **빈 방 메시**(구조/기존 가구 분리, 숨기기 버튼)와 **3DGS 방 바깥 자르기**만 함. 사람 지우기·스플랫 속 가구 지우기·인페인팅은 마감 뒤 |
+| R3 | 일부(12/24) | `recon/split.py`(구조/가구 분리), `recon/defurnish.py`(가구 지운 사진) + `texture.build_panos`, 웹 [기존 가구 보이기/숨기기] | 빈 방 메시·숨기기 버튼 완료. 3DGS 자르기는 화질이 나빠져 **하지 않기로 결정**(12/24 사용자). 12/23 사용자 결정: 마감 전에 **빈 방 메시**(구조/기존 가구 분리, 숨기기 버튼)와 **3DGS 방 바깥 자르기**만 함. 사람 지우기·스플랫 속 가구 지우기·인페인팅은 마감 뒤. **12/25 앞당김(사용자):** 사람·그림자 지우기(삼각대 사진은 집 PC GPU에서 지운 사본만 업로드, 영상 장면은 메시·질감에서 사람 부분 제외), 영상 흐름 빈 방 질감 + 바닥 무늬. 스플랫 속 가구 지우기는 여전히 마감 뒤 |
 | U4-1 | 완료(제안 수준) | `worker/pipelines/openings.py`, Grounding DINO tiny(Apache-2.0) | |
 | U4-2 | 미착수 | — | |
 | U4-3 | 미착수 | 계약에 furniture3d `views[]`만 허용, 코드 미사용 | 실제 가구 방향은 360 사진에서 고르기 + `furniture_fit.py` |
