@@ -266,7 +266,7 @@ def _exemplar(img, mask, log=None, name=''):
     return best, False
 
 
-def _fill(img, mask, log=None, name=''):
+def _fill(img, mask, log=None, name='', whole=False):
     """Unseen texels: tile a clean piece of the same surface (walls are plain paint, floors and ceilings are
     tiles), shaded to the brightness of the seen surface around it (window side brighter), feathered in.
     Before 12/24 large gaps were one flat median colour, which looked like smears."""
@@ -283,6 +283,9 @@ def _fill(img, mask, log=None, name=''):
         img[~mask] = np.median(seen[lum >= np.percentile(lum, 50)], 0).astype(np.uint8)
         return img
     h, w = img.shape[:2]
+    if whole:  # flat piece: its own light falloff would repeat as a grid of blotches across the whole floor
+        lowf = cv2.GaussianBlur(ex, (0, 0), max(ex.shape[:2]) / 4)
+        ex = ex / np.maximum(lowf, 1) * lowf.mean((0, 1))
     if not periodic:  # mirror so copies meet without seams
         ex = np.concatenate([ex, ex[:, ::-1]], 1)
         ex = np.concatenate([ex, ex[::-1]], 0)
@@ -297,6 +300,8 @@ def _fill(img, mask, log=None, name=''):
     shade_far, _ = _norm_blur(lum, bright, 200)
     shade = np.where(wgt > 0.05, shade, shade_far)
     tile = tile * (shade / max(ex.mean(), 1e-6))[..., None]
+    if whole:  # 12/25: the whole surface from the clean piece (half-filled floors showed their seams)
+        return np.clip(tile, 0, 255).astype(np.uint8)
     soft = cv2.GaussianBlur(sm, (0, 0), 5)
     soft = np.where(mask, np.maximum(soft, 0.0), 0.0)[..., None]  # seen texels stay mostly as photographed
     soft = np.where(mask[..., None], np.clip(soft * 2, 0, 1), 0)
@@ -704,8 +709,13 @@ def build_panos(txt, plan_from_sfm, layout_poly, floor, ceil, spots, empty_paths
             guessed = gh & (g.mean(2) > 127)
             if (mask & ~guessed).mean() > 0.10 * max(mask.mean(), 1e-9):  # enough clean floor to copy from
                 keep = mask & ~guessed
-                log(f'  floor: {guessed.mean() * 100:.0f} % under painted-out furniture, filled with the clean floor pattern')
-        img = _fill(img, keep, log, name[10:])
+                whole = guessed.sum() > 0.5 * max(mask.sum(), 1)  # mostly guessed: one even floor, no seams
+                log(f'  floor: {guessed.mean() * 100:.0f} % under painted-out furniture / people -> clean floor pattern'
+                    f' {"on the whole floor" if whole else "there"}')
+                img = _fill(img, keep, log, name[10:], whole=whole)
+                keep = None
+        if keep is not None:
+            img = _fill(img, keep, log, name[10:])
         V = np.c_[L[:, 0], np.full(len(L), y), L[:, 1]]
         UV = np.c_[(L[:, 0] - x0) / (x1 - x0), 1 - (L[:, 1] - z0) / (z1 - z0)]
         F = T.copy()
