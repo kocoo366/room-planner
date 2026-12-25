@@ -176,6 +176,11 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=Tr
     jpgs, insp, videos = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
     new_v = [p for p in videos if os.path.basename(p) not in state] if video else []
+    if new_v and not os.path.isdir(VIDEO_DIR):  # no Syncthing folder here: nobody would receive a ~700 MB copy
+        if 'no_video_dir' not in _TOLD:
+            _TOLD.add('no_video_dir')
+            print(f'  {len(new_v)} video(s) left on the camera: no folder {VIDEO_DIR} on this PC (Syncthing "360 영상", worker/README); photos go as usual')
+        new_v = []
     if insp and not jpgs:
         print(f'  {insp} .insp file(s) only: turn ON in-camera stitching (Settings > Image > In-camera stitching) and shoot again.')
     if not new and not new_v:
