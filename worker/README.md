@@ -96,7 +96,9 @@ Claims only `furniture3d`. **Never together with the Colab furniture worker** (e
 2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
    - Photos taken less than 10 min apart are treated as one room (spots 1..N). `--shape free` for L/U rooms; `--per-rect 2` when a U room was shot rectangle by rectangle, 2 photos each.
    - Originals are copied to `captures/360/<time>/` (gitignored). Already imported files are listed in `captures/360/imported.json`.
-   - Never upload photos showing people: check first, and mark them skipped in imported.json.
+   - Never upload photos showing people: use `--hide-people` (12/25: the originals go to 집 PC by Syncthing, people +
+     their shadows are filled there on the GPU, only the filled copy is uploaded; the video worker must be on), or
+     check first and mark them skipped in imported.json.
 3. The local room worker must be running; rooms appear in the app within seconds.
 
 ## 360 camera control (furniture photo from the laptop, SDK, PC)
@@ -153,3 +155,40 @@ http://127.0.0.1:8384 (usage reporting off), add the other PC's device ID, share
 - State: `C:\dev\rp-data\recon\v_<tag>\video_state.json` + `video_worker.log`. A failed capture is retried once on
   worker restart; delete video_state.json to start it over. Fallback (SDK problem): Studio MP4 by hand,
   `recon_360_video.py --video <mp4>` (section above).
+- **Code update on 집 PC = restart the worker.** The worker runs the code that was on disk when it started: close the
+  window "영상 작업자 (집 PC)", then the desktop icon [작업자 켜기] (git pull + start). A capture sent before the
+  restart is processed by the old code.
+- **Send again:** a capture with a new manifest `made` is processed again (same `made` and status done = skipped).
+  From 사무실 PC: `import_360.send_video(tag, [insv], [photos], [job ids], 1.4, hide=True)` (see the module).
+- `--video-with <capture tag>`: a video shot later in a room captured before goes with that capture's tripod photos
+  and jobs (jobs uploaded by 집 PC are looked up on the server by params.group).
+- `--hide-people` (12/25, user: on 집 PC's GPU, the office CPU took 1-2 min per photo): manifest `hide_people` +
+  `upload [{name, params}]`; `video_worker.prepare_spots` fills people + their shadows (`pipelines/hide_people.py`:
+  Grounding DINO 'a person.' on wrapping tiles, shadow = smooth pieces 0.60-0.94 as bright as the wall beside the
+  person, LaMa fill) into `<work>/spots/<same name>` + `<name>_people.png` (what was filled), uploads those copies with
+  their room_layout jobs, frees the GPU, then recon. A capture without a video ends there. Originals never pass
+  through the cloud and stay in `captures/360/<tag>/` on 사무실 PC.
+
+What `recon_360_video.py` does inside a capture (12/25; each switch turns one step off for tests):
+| Step | What | Switch |
+|---|---|---|
+| frames | MediaSDK stitches every 10th frame (3 fps, 3072 px), blurry ones dropped | |
+| frame selection | `recon/keyframes.py`: parallax left after the best rotation between consecutive frames (ORB on a 1024 px copy); kept at >= 1.5 deg, before shared features drop under 120, never more than 4 skipped. If fewer frames do not register (< 90 % or a spot missing), SfM runs again on every sharp frame | `RECON_KEYFRAMES=0` |
+| SfM | COLMAP global mapper on cube faces (rig), spots registered into the model | |
+| mesh frames | by position: none within 0.12 m of an earlier one (second laps, standing still) | `RECON_KEYFRAMES=0` -> `--mesh-step` |
+| people | Grounding DINO on the mesh frames only; masked out of depth + textures | `RECON_PEOPLE=0` |
+| mesh | MoGe-2 depth per cube face + Open3D TSDF | |
+| empty photos | `recon/defurnish.py` on every spot photo (UperNet ADE20K + LaMa) -> `<work>/empty/<photo>_empty.jpg` + `_empty_mask.png` (painted-out area, people area added) | `RECON_DEFURNISH=0` |
+| textures | walls / ceiling from the empty photos; floor: where furniture or people were painted out -> the clean floor pattern; more than half guessed -> the whole floor from that pattern (no seams) | `RECON_FLOOR_PATTERN=0` |
+| (off) tripod floor from the video | tried 12/25, pasted a mismatched patch into the filled floor | `RECON_TRIPOD_FLOOR=1` |
+
+Reuse: the work folder `C:\dev\rp-data\recon\v_<tag>` keeps frames, faces, COLMAP, people masks and empty photos.
+`inputs.json` records the inputs (video / spot photos: name, size, mtime; fps, face size, selection rule); when they
+change, what was made from them is removed first (video -> all; face size or selection rule -> faces onward; spot
+photos -> spot faces + COLMAP). `defurnish.VERSION` clears `<work>/empty/` when the mask rules change; a spot photo
+newer than its empty photo is painted out again.
+
+Meeting room (255 frames, 12/26, 집 PC RTX 2060): from scratch ~24 min before frame selection, ~10 min after
+(SDK 161 s, selection 12 s, COLMAP 58 s with 129 frames / 19,326 pairs, people ~115 s on 77 frames, mesh 201 s,
+empty photo + textures + upload ~45 s); quality the same (scale spread 0 %, ceiling 2.82 m, wall offsets
+-0.04 / 0.11 / 0.29 / 0.03 m). Capture hint (web): one slow lap + once through the middle is enough.
