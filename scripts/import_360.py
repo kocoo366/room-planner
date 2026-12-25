@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'worker'))  # pipelines.hide_people
 STATE_DIR = os.path.join(ROOT, 'captures', '360')
 STATE = os.path.join(STATE_DIR, 'imported.json')
 GROUP_GAP_MIN = 10
@@ -145,7 +146,7 @@ def earlier_capture(state, tag):
     return [os.path.join(STATE_DIR, tag, k) for _, k, _ in recs], [j for _, _, j in recs]
 
 
-def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=True, video_with=None):
+def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=True, video_with=None, hide_people=False):
     jpgs, insp, videos = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
     new_v = [p for p in videos if os.path.basename(p) not in state] if video else []
@@ -190,10 +191,20 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=Tr
             continue
         dst_dir = os.path.join(STATE_DIR, tag)
         os.makedirs(dst_dir, exist_ok=True)
-        jobs = []
+        jobs, spot_paths = [], []
         for k, (t, p) in enumerate(room, 1):
             name = os.path.basename(p)
             shutil.copy2(p, os.path.join(dst_dir, name))
+            used = p  # the photo that is uploaded / sent to 집 PC
+            if hide_people and not dry:  # 12/25: people filled out of a copy; the camera original stays as it is
+                from pipelines.hide_people import hide_people as _hide
+                im0 = cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR)
+                im0, boxes = _hide(im0)
+                if boxes:
+                    used = os.path.join(dst_dir, os.path.splitext(name)[0] + '_nopeople.jpg')
+                    cv2.imencode('.jpg', im0, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tofile(used)
+                print(f'  people hidden in {name}: {len(boxes)} box(es)', flush=True)
+            spot_paths.append(used)
             label = f"360 {t.strftime('%m-%d %H:%M')} 지점{k}/{len(room)}"
             group = {'room': tag, 'spot': k, 'spots': len(room)}
             if per_rect:  # shot rectangle by rectangle, per_rect photos each (U room = 3 rectangles x 2)
@@ -204,7 +215,7 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=Tr
             if dry:
                 print(f'  [dry-run] {label}: {name}')
             else:
-                im = cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR)
+                im = cv2.imdecode(np.fromfile(used, np.uint8), cv2.IMREAD_COLOR)
                 if im.shape[1] > UPLOAD_W:
                     im = cv2.resize(im, (UPLOAD_W, UPLOAD_W // 2), interpolation=cv2.INTER_AREA)
                 ok, buf = cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, 90])
@@ -227,7 +238,7 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=Tr
             if dry:
                 print(f'  [dry-run] video -> {os.path.join(VIDEO_DIR, tag)}: {os.path.basename(vids[0])}')
             else:
-                send_video(tag, vids[:1], [p for t, p in room], jobs, tripod)
+                send_video(tag, vids[:1], spot_paths, jobs, tripod)
                 for v in vids:
                     state[os.path.basename(v)] = {'room': tag, 'video': True, 'jobs': jobs}
                 print(f'  video handed to 집 PC (Syncthing folder {VIDEO_DIR}); the room mesh follows there', flush=True)
@@ -243,6 +254,7 @@ def main():
     ap.add_argument('--shape', choices=['auto', 'rect', 'free'], default='auto',
                     help='auto (12/24) = box or free outline, whichever follows the ceiling line; free = L/U-shaped or open spaces')
     ap.add_argument('--video-with', default=None, help='capture tag (captures/360/<tag>) whose tripod photos go with a video shot later in the same room')
+    ap.add_argument('--hide-people', action='store_true', help='fill people out of the photos before upload (worker/pipelines/hide_people.py, ~1 min per photo on CPU)')
     ap.add_argument('--no-video', action='store_true', help='leave the walk-through videos (.insv) on the camera')
     ap.add_argument('--tripod', type=float, default=None, help='tripod height m (default TRIPOD_HEIGHT_M or 1.4)')
     a = ap.parse_args()
@@ -261,7 +273,7 @@ def main():
         for d in drives:
             if d not in seen:
                 print(f'camera found: {d}', flush=True)
-            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect, video=not a.no_video, video_with=a.video_with)
+            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect, video=not a.no_video, video_with=a.video_with, hide_people=a.hide_people)
             if n and not a.dry_run:
                 json.dump(state, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
                 print(f'  {n} photo(s) imported. Results appear in the app (방 편집) in about a minute.', flush=True)
