@@ -153,11 +153,15 @@ def main():
             # (scripts/defurnish_pano.py by hand); the automatic flow skipped it and painted from video frames
             # (patchy walls, table/chair outlines on the wall) -> do it here for every run
             a.empty_panos = os.path.join(work, 'empty')
+            from pipelines.recon import defurnish as df
+            vf = os.path.join(a.empty_panos, 'version.txt')
+            if os.path.isdir(a.empty_panos) and (not os.path.exists(vf) or open(vf).read().strip() != str(df.VERSION)):
+                for fn in os.listdir(a.empty_panos):
+                    os.remove(os.path.join(a.empty_panos, fn))
             todo = [sp for sp in a.spots if not os.path.exists(
                 os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg'))]
             if todo:
                 import cv2
-                from pipelines.recon import defurnish as df
                 os.makedirs(a.empty_panos, exist_ok=True)
                 seg, lama = df.Segmenter(), df.Inpainter()
                 for sp in todo:
@@ -167,6 +171,8 @@ def main():
                     buf.tofile(os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg'))
                     print(f'furniture painted out of {os.path.basename(sp)}', flush=True)
                 del seg, lama
+                with open(vf, 'w') as fh:
+                    fh.write(str(df.VERSION))
         if a.empty_panos:
             for sn, sp in zip(spot_names, a.spots):
                 ep = os.path.join(a.empty_panos, os.path.splitext(os.path.basename(sp))[0] + '_empty.jpg')

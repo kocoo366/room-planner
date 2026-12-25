@@ -24,6 +24,7 @@ KEEP = {'wall', 'floor', 'ceiling', 'windowpane', 'door', 'double door', 'screen
         'railing', 'signboard', 'stairs', 'stairway', 'step', 'rug', 'glass', 'fence', 'mountain', 'field', 'earth', 'water'}
 VIEW_PX = 768
 WORK_W = 2048  # LaMa runs on the pano at this width; the result is blended into the full-resolution photo
+VERSION = 3  # bump when the mask rules change: cached <work>/empty/ photos are made again
 TRIPOD_LAT = -62.0  # tripod legs / shadow around the nadir are painted out too
 
 
@@ -119,9 +120,23 @@ class Segmenter:
         # whole objects: close gaps between pieces and fill holes (a half-masked object leaves a ghost that
         # the inpainter copies back)
         mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25)))
+        # 12/25 meeting room: a TV on a floor stand came out as screen (removed) + base (partly removed) with the
+        # thin black pole between them labelled 'wall' -> join object pieces stacked above each other (~16 deg)
+        kh = int(W * 0.088) | 1
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((kh, 9), np.uint8))
         ff = np.pad(mask, 1)
         cv2.floodFill(ff, None, (0, 0), 2)
         mask = (mask | (ff[1:-1, 1:-1] == 0)).astype(np.uint8)
+        # dark blobs glued to a removed object belong to it (TV stand base labelled 'floor'); thin dark lines
+        # (wall/partition edges) are not blobs and stay
+        dark = (cv2.cvtColor(small, cv2.COLOR_RGB2GRAY) < 90) & (np.degrees(lat) > TRIPOD_LAT)
+        n, cc = cv2.connectedComponents(dark.astype(np.uint8), connectivity=8)
+        touch = np.unique(cc[(mask > 0) & dark])
+        add = np.isin(cc, touch[touch > 0]) & (mask == 0)
+        blob = cv2.morphologyEx(add.astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+        n2, cc2 = cv2.connectedComponents(add.astype(np.uint8), connectivity=8)
+        keep_cc = np.unique(cc2[blob > 0])
+        mask |= np.isin(cc2, keep_cc[keep_cc > 0]).astype(np.uint8)
         mask = cv2.dilate(mask, np.ones((15, 15), np.uint8)) > 0
         removed = {}
         for i in np.unique(lab[mask & ~(np.degrees(lat) < TRIPOD_LAT)]):
