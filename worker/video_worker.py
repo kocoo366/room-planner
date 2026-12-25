@@ -12,6 +12,9 @@ This worker (집 PC, GPU) watches that folder:
      several spots: poses published (the merge screen places the spots from them); after the user saves the merge,
      the merged room gets the mesh (split + upload with --layout-room)
   4. done: the video files leave the shared folder (also on 사무실 PC; the camera SD card keeps the originals)
+  hide_people (import_360 --hide-people, 12/25): first the people + their shadows are filled out of the spot photos
+  here on the GPU (<work>/spots/), and photos listed under "upload" are uploaded from here with their room_layout
+  jobs; a capture without a video ends there
 Progress for the web: room.video {tag, status sent|processing|merge|done|error, stage, updated, error?} in every spot
 room (and the merged room). State per capture: RP_RECON_DIR/v_<tag>/video_state.json (errors are retried once
 when the worker starts). MP4 fallback: run recon_360_video.py --video by hand (worker/README).
@@ -149,10 +152,59 @@ def merged_room(sb, ref_id):
     return None
 
 
+def spot_paths(cap):
+    """Spot photos for recon: the people-filled copies made here (hide_people) or the sent files."""
+    if cap.m.get('hide_people'):
+        return [os.path.join(cap.work, 'spots', f) for f in cap.m['spots']]
+    return [os.path.join(cap.folder, f) for f in cap.m['spots']]
+
+
+def prepare_spots(sb, cap):
+    """12/25 (user: on 집 PC's GPU, not 1-2 min per photo on the office CPU): people + their shadows filled out of
+    every spot photo -> <work>/spots/<same name> (the shared folder copy is the original and leaves with it), then
+    photos not uploaded yet (manifest 'upload') go to inputs/ with their room_layout jobs. Done once per manifest;
+    -> the job ids (manifest 'jobs' when nothing was to upload)."""
+    st = cap.state()
+    if st.get('prepared') == cap.m.get('made'):
+        return st.get('jobs') or cap.m['jobs']
+    import cv2
+    import numpy as np
+    from pipelines.hide_people import hide_people
+    out = os.path.join(cap.work, 'spots')
+    os.makedirs(out, exist_ok=True)
+    for f in cap.m['spots']:
+        t = time.time()
+        src = os.path.join(cap.folder, f)
+        img = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_COLOR)
+        img, boxes = hide_people(img)
+        cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tofile(os.path.join(out, f))
+        print(f'  {f}: {len(boxes)} person box(es) filled out ({time.time() - t:.0f} s)', flush=True)
+    jobs = cap.m['jobs']
+    if cap.m.get('upload'):
+        sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+        from import_360 import upload_spot
+        jobs = []
+        for u in cap.m['upload']:
+            jid = upload_spot(sb, os.path.join(out, u['name']), u['params'])
+            jobs.append(jid)
+            print(f'  uploaded {u["params"].get("name", u["name"])} -> job {jid[:8]}', flush=True)
+    cap.save(prepared=cap.m.get('made'), jobs=jobs)
+    try:  # recon runs next in its own process on the same 6 GB GPU: give the detector's memory back
+        from pipelines import openings
+        openings._model = None
+        import gc
+        import torch
+        gc.collect()
+        torch.cuda.empty_cache()
+    except Exception:
+        pass
+    return jobs
+
+
 def run_recon(sb, cap, ids, extra, reason):
     py = sys.executable
     insv = os.path.join(cap.folder, cap.m['video'][0])
-    spots = [os.path.join(cap.folder, f) for f in cap.m['spots']]
+    spots = spot_paths(cap)
     cmd = [py, os.path.join(ROOT, 'scripts', 'laptop_busy.py'), 'run', '--reason', reason, '--',
            py, '-u', os.path.join(ROOT, 'scripts', 'recon_360_video.py'), '--tag', cap.recon_tag, '--insv', insv,
            '--spots', *spots, '--rooms', *ids, '--mapper', 'global',
@@ -204,6 +256,13 @@ def step(sb, cap):
             cap.save(status='syncing')
             print(f'{cap.tag}: waiting for the files (Syncthing)', flush=True)
         return
+    if cap.m.get('hide_people'):
+        cap.m['jobs'] = prepare_spots(sb, cap)
+        if not cap.m.get('video'):  # photos only: the room worker makes the rooms from the uploaded copies
+            cap.save(status='done', manifest_made=cap.m.get('made'))
+            print(f'{cap.tag}: {len(cap.m["jobs"])} photo(s) uploaded without people', flush=True)
+            finish(cap)
+            return
     ids = room_ids(sb, cap)
     if ids is None:
         if st.get('status') != 'rooms':
