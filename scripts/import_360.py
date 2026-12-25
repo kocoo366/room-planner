@@ -133,7 +133,19 @@ def group_rooms(items):
     return rooms
 
 
-def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=True):
+_TOLD = set()  # video-only captures already reported (the watch loop runs every 3 s)
+
+
+def earlier_capture(state, tag):
+    """Tripod photos + their job ids of an earlier import (captures/360/<tag>/), spot order."""
+    recs = sorted(((v.get('spot') or 0, k, v.get('job')) for k, v in state.items()
+                   if isinstance(v, dict) and v.get('room') == tag and not v.get('video')))
+    if not recs or not all(j for _, _, j in recs):
+        raise SystemExit(f'--video-with {tag}: no imported tripod photos with jobs under that capture (see captures/360/)')
+    return [os.path.join(STATE_DIR, tag, k) for _, k, _ in recs], [j for _, _, j in recs]
+
+
+def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=True, video_with=None):
     jpgs, insp, videos = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
     new_v = [p for p in videos if os.path.basename(p) not in state] if video else []
@@ -154,11 +166,25 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=Tr
         room = [(t, p) for t, p in group_items if not p.lower().endswith('.insv')]
         vids = [p for t, p in group_items if p.lower().endswith('.insv')]
         tag = group_items[0][0].strftime('%Y%m%d_%H%M')
+        if vids and not room and video_with:  # 12/25: video shot later in a room captured before -> its tripod photos
+            spots, jobs = earlier_capture(state, video_with)
+            print(f'  video {os.path.basename(vids[0])} -> with the tripod photos of {video_with} ({len(spots)} spot(s))')
+            if dry:
+                print(f'  [dry-run] video -> {os.path.join(VIDEO_DIR, tag)}: {os.path.basename(vids[0])} + {[os.path.basename(p) for p in spots]}')
+            else:
+                send_video(tag, vids[:1], spots, jobs, tripod)
+                for v in vids[:1]:
+                    state[os.path.basename(v)] = {'room': video_with, 'video': True, 'jobs': jobs}
+                print(f'  video handed to 집 PC (Syncthing folder {VIDEO_DIR}); the room mesh follows there', flush=True)
+                n += 1
+            continue
         if vids and not room:  # the scale comes from the tripod photos: a video alone cannot make a room
-            for v in vids:
-                print(f'  video without tripod photos in the same capture (within {GROUP_GAP_MIN} min): {os.path.basename(v)} skipped')
-                if not dry:
-                    state[os.path.basename(v)] = {'skipped': 'no tripod photos'}
+            if tag in _TOLD:
+                continue
+            _TOLD.add(tag)
+            caps = sorted({v['room'] for v in state.values() if isinstance(v, dict) and v.get('room') and not v.get('video')})[-5:]
+            print(f'  video only (no tripod photos within {GROUP_GAP_MIN} min). Shot in a room captured before? '
+                  f'run again with --video-with <capture>, recent captures: {caps}')
             continue
         if not room:
             continue
@@ -216,6 +242,7 @@ def main():
     ap.add_argument('--per-rect', type=int, default=0, help='photos per rectangle, shot in order (e.g. 2 for a U room shot as 3 rectangles)')
     ap.add_argument('--shape', choices=['auto', 'rect', 'free'], default='auto',
                     help='auto (12/24) = box or free outline, whichever follows the ceiling line; free = L/U-shaped or open spaces')
+    ap.add_argument('--video-with', default=None, help='capture tag (captures/360/<tag>) whose tripod photos go with a video shot later in the same room')
     ap.add_argument('--no-video', action='store_true', help='leave the walk-through videos (.insv) on the camera')
     ap.add_argument('--tripod', type=float, default=None, help='tripod height m (default TRIPOD_HEIGHT_M or 1.4)')
     a = ap.parse_args()
@@ -234,7 +261,7 @@ def main():
         for d in drives:
             if d not in seen:
                 print(f'camera found: {d}', flush=True)
-            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect, video=not a.no_video)
+            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect, video=not a.no_video, video_with=a.video_with)
             if n and not a.dry_run:
                 json.dump(state, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
                 print(f'  {n} photo(s) imported. Results appear in the app (방 편집) in about a minute.', flush=True)
