@@ -331,6 +331,9 @@ def handle(sb, job):
             print(f'  openings skipped: {e}')
     if params.get('group'):  # import_360: which room / spot this photo belongs to (stage 3 merge)
         room['capture_group'] = params['group']
+    if isinstance(params.get('video'), dict):  # 12/25 import_360: a walk-through video of this capture went to 집 PC
+        room['video'] = {'tag': params['video'].get('tag'), 'status': 'sent', 'stage': '집 PC로 영상 보내는 중',
+                         'updated': time.strftime('%Y-%m-%dT%H:%M:%S')}
     out.upload(f'{jid}/room.json', json.dumps(room).encode(), {'content-type': 'application/json', 'upsert': 'true'})
     name = params.get('name') or f"방 {time.strftime('%m-%d %H:%M')}"
     row = sb.table('rooms').insert({'job_id': jid, 'name': name, 'room': room}).execute().data[0]

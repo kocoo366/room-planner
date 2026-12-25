@@ -129,3 +129,27 @@ On the home laptop (PowerShell), once: `git -C C:\dev\room-planner fetch` then `
 Run: `$env:RECON_ENABLED="1"; C:\dev\room-planner\.venv\Scripts\python.exe C:\dev\room-planner\scripts\recon_360_video.py --tag <name> --video <ERP.mp4> --spots <tripod photos...>`
 Results stay in C:\dev\rp-data\recon\<name>\ (result.json: frames/spots registered, scale, ceiling, spot turns). Nothing is uploaded.
 Without RECON_ENABLED=1 the script refuses to run; the room/furniture workers never use it. RECON_GPU=0 forces CPU.
+
+## Walk-through video -> room mesh, automatic (12/25, branch `recon`)
+Roles: 사무실 PC = camera + `scripts/import_360.py`; 집 PC = processing (`worker/video_worker.py`, GPU).
+Transfer = Syncthing (MPL, PC to PC, no cloud): folder "360 영상", ID `rp-video`, path `C:\dev\rp-video` on both PCs,
+Send & Receive. Install once per PC: `winget install --id Syncthing.Syncthing -e`, run `syncthing`, settings at
+http://127.0.0.1:8384 (usage reporting off), add the other PC's device ID, share the folder.
+- 사무실 PC: import_360 finds `VID_*_00_*.insv` next to the tripod photos (same capture: within 10 min). Photos go up as
+  usual (room_layout jobs, params.video -> room.video "sent"); the first video + the original photos are copied to
+  `C:\dev\rp-video\<YYYYMMDD_HHMM>\` and `manifest.json` is written last. A video with no tripod photos is skipped
+  (the scale comes from the tripod). `--no-video` leaves videos on the camera.
+- 집 PC, once: MediaSDK (Insta360, outside the repo) unzipped so that
+  `C:\dev\_ext\insta360-sdk\MediaSDK\bin\MediaSDKTest.exe` exists:
+  `Expand-Archive -Path <MediaSDK-3.2.0-...zip> -DestinationPath C:\dev\_ext\insta360-sdk\MediaSDK`; plus
+  `worker/setup_recon.ps1` (COLMAP CUDA + FFmpeg) and MoGe as for `--mesh`.
+- 집 PC: `scripts/start_workers.ps1` starts Syncthing and the video worker (needs `C:\dev\rp-video`). The worker waits
+  for the files and the spot rooms, then runs `recon_360_video.py --insv ... --mapper global --mesh --publish`
+  under `laptop_busy.py` (room/furniture workers pause meanwhile). One spot: split + upload at once. Several spots:
+  the poses go to the merge screen; once the user saves the merge, the merged room gets the mesh. Then the capture
+  folder is deleted (also on 사무실 PC by Syncthing; the camera SD card keeps the originals).
+- Web: room.video {status sent|processing|merge|done|error, stage} -> card tag "3D 메시 만드는 중" / "합치면 3D 메시";
+  inside view: [기존 가구 보이기] / [3DGS로 보기] greyed out with the reason when the room has no mesh / 3DGS.
+- State: `C:\dev\rp-data\recon\v_<tag>\video_state.json` + `video_worker.log`. A failed capture is retried once on
+  worker restart; delete video_state.json to start it over. Fallback (SDK problem): Studio MP4 by hand,
+  `recon_360_video.py --video <mp4>` (section above).

@@ -138,6 +138,7 @@ body:not(.in-room) #steps { display: none; }
 .btn.ghost { background: transparent; color: var(--blue); box-shadow: inset 0 0 0 1px var(--sep); }
 .btn.ghost:active:not(:disabled) { background: var(--blue-soft); }
 .btn:disabled { opacity: 0.35; }
+.btn.off { opacity: 0.4; } /* 12/25: looks off but still tappable: tapping says why (no mesh / 3DGS yet) */
 .btn.small { min-height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-s); font-size: 14px; margin-left: var(--sp-2); }
 .btn.big { min-height: 56px; padding: 0 var(--sp-6); border-radius: var(--r-l); font-size: 18px; font-weight: 600; }
 :focus-visible { outline: 3px solid rgba(10, 132, 255, 0.6); outline-offset: 2px; }

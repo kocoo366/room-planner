@@ -30,6 +30,7 @@ STATE = os.path.join(STATE_DIR, 'imported.json')
 GROUP_GAP_MIN = 10
 UPLOAD_W = 4096
 POLL_S = 3
+VIDEO_DIR = os.environ.get('RP_VIDEO_DIR', 'C:/dev/rp-video')  # Syncthing folder "360 영상" (12/25)
 
 
 def load_env():
@@ -56,7 +57,9 @@ def find_dcim():
 
 
 def scan(dcim):
-    jpgs, insp = [], 0
+    """-> (360 photos, .insp count, walk-through videos). Videos: the camera's .insv (12/25), first lens file only
+    (_00_; the _10_ twin of two-file cameras travels with it); LRV previews are ignored."""
+    jpgs, insp, videos = [], 0, []
     for root, _, files in os.walk(dcim):
         for f in files:
             low = f.lower()
@@ -64,7 +67,36 @@ def scan(dcim):
                 insp += 1
             elif low.endswith(('.jpg', '.jpeg')):
                 jpgs.append(os.path.join(root, f))
-    return jpgs, insp
+            elif low.endswith('.insv') and '_10_' not in f:
+                videos.append(os.path.join(root, f))
+    return jpgs, insp, videos
+
+
+def send_video(tag, videos, spots, jobs, tripod):
+    """Capture with a walk-through video -> RP_VIDEO_DIR/<tag>/ (Syncthing folder "360 영상" -> 집 PC, where
+    worker/video_worker.py makes the room mesh). manifest.json is written last: the worker starts only when every
+    listed file has arrived with this size."""
+    vdir = os.path.join(VIDEO_DIR, tag)
+    os.makedirs(vdir, exist_ok=True)
+    files = []
+    for v in videos:
+        files.append(v)
+        twin = v.replace('_00_', '_10_')
+        if twin != v and os.path.exists(twin):
+            files.append(twin)
+    sizes = {}
+    for p in files + spots:
+        name = os.path.basename(p)
+        print(f'  -> 집 PC 폴더: {name} ({os.path.getsize(p) / 2**20:.0f} MB)', flush=True)
+        shutil.copy2(p, os.path.join(vdir, name))
+        sizes[name] = os.path.getsize(p)
+    man = {'version': 1, 'tag': tag, 'video': [os.path.basename(v) for v in videos],
+           'spots': [os.path.basename(p) for p in spots], 'jobs': jobs, 'sizes': sizes,
+           'tripod_height_m': tripod, 'made': dt.datetime.now().isoformat(timespec='seconds')}
+    tmp = os.path.join(vdir, 'manifest.json.tmp')
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(man, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(vdir, 'manifest.json'))
 
 
 def shot_time(path):
@@ -101,12 +133,13 @@ def group_rooms(items):
     return rooms
 
 
-def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0):
-    jpgs, insp = scan(dcim)
+def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0, video=True):
+    jpgs, insp, videos = scan(dcim)
     new = [p for p in jpgs if os.path.basename(p) not in state]
+    new_v = [p for p in videos if os.path.basename(p) not in state] if video else []
     if insp and not jpgs:
         print(f'  {insp} .insp file(s) only: turn ON in-camera stitching (Settings > Image > In-camera stitching) and shoot again.')
-    if not new:
+    if not new and not new_v:
         return 0
     items = []
     for p in new:
@@ -115,11 +148,23 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0):
         else:
             print(f'  skip (not a 2:1 360 photo): {p}')
             state[os.path.basename(p)] = {'skipped': 'not equirect'}
+    items += [(shot_time(p), p) for p in new_v]
     n = 0
-    for room in group_rooms(items):
-        tag = room[0][0].strftime('%Y%m%d_%H%M')
+    for group_items in group_rooms(items):
+        room = [(t, p) for t, p in group_items if not p.lower().endswith('.insv')]
+        vids = [p for t, p in group_items if p.lower().endswith('.insv')]
+        tag = group_items[0][0].strftime('%Y%m%d_%H%M')
+        if vids and not room:  # the scale comes from the tripod photos: a video alone cannot make a room
+            for v in vids:
+                print(f'  video without tripod photos in the same capture (within {GROUP_GAP_MIN} min): {os.path.basename(v)} skipped')
+                if not dry:
+                    state[os.path.basename(v)] = {'skipped': 'no tripod photos'}
+            continue
+        if not room:
+            continue
         dst_dir = os.path.join(STATE_DIR, tag)
         os.makedirs(dst_dir, exist_ok=True)
+        jobs = []
         for k, (t, p) in enumerate(room, 1):
             name = os.path.basename(p)
             shutil.copy2(p, os.path.join(dst_dir, name))
@@ -141,14 +186,25 @@ def import_once(dcim, sb, tripod, dry, state, shape='auto', per_rect=0):
                 sb.storage.from_('inputs').upload(key, buf.tobytes(), {'content-type': 'image/jpeg'})
                 params = {'capture': 'pano', 'camera_height_m': tripod, 'tripod_height_m': tripod,
                           'room_shape': shape, 'name': label, 'source': 'import_360',
-                          'group': group}
+                          'group': group, **({'video': {'tag': tag}} if vids else {})}
                 job = sb.table('jobs').insert({'type': 'room_layout', 'params': params,
                                                'input_paths': [f'inputs/{key}']}).execute().data[0]
                 rec['job'] = job['id']
+                jobs.append(job['id'])
                 print(f'  uploaded {label}: {name} -> job {job["id"][:8]}')
             if not dry:
                 state[name] = rec
             n += 1
+        if vids:
+            if len(vids) > 1:
+                print(f'  {len(vids)} videos in one capture: the first ({os.path.basename(vids[0])}) is used for the room mesh, the others stay on the camera')
+            if dry:
+                print(f'  [dry-run] video -> {os.path.join(VIDEO_DIR, tag)}: {os.path.basename(vids[0])}')
+            else:
+                send_video(tag, vids[:1], [p for t, p in room], jobs, tripod)
+                for v in vids:
+                    state[os.path.basename(v)] = {'room': tag, 'video': True, 'jobs': jobs}
+                print(f'  video handed to 집 PC (Syncthing folder {VIDEO_DIR}); the room mesh follows there', flush=True)
     return n
 
 
@@ -160,6 +216,7 @@ def main():
     ap.add_argument('--per-rect', type=int, default=0, help='photos per rectangle, shot in order (e.g. 2 for a U room shot as 3 rectangles)')
     ap.add_argument('--shape', choices=['auto', 'rect', 'free'], default='auto',
                     help='auto (12/24) = box or free outline, whichever follows the ceiling line; free = L/U-shaped or open spaces')
+    ap.add_argument('--no-video', action='store_true', help='leave the walk-through videos (.insv) on the camera')
     ap.add_argument('--tripod', type=float, default=None, help='tripod height m (default TRIPOD_HEIGHT_M or 1.4)')
     a = ap.parse_args()
     load_env()
@@ -177,7 +234,7 @@ def main():
         for d in drives:
             if d not in seen:
                 print(f'camera found: {d}', flush=True)
-            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect)
+            n = import_once(d, sb, tripod, a.dry_run, state, a.shape, a.per_rect, video=not a.no_video)
             if n and not a.dry_run:
                 json.dump(state, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
                 print(f'  {n} photo(s) imported. Results appear in the app (방 편집) in about a minute.', flush=True)

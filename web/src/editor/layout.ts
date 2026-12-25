@@ -13,6 +13,7 @@ import { downloadModelPng, exportGLB, safeName } from './export';
 import { buildShell, disposeGroup, loadPanoViews, onePerRect, panoRefs, roomCenter, setShellFade, type PanoView } from '../room/shell';
 import { CATEGORIES } from '../shared/furniture-defaults';
 import { groundModel } from '../furniture/ground';
+import { meshHint } from '../shared/video';
 import { AISLE_MIN, checkLayout, footprint, pointInPolygon, type Warning } from './geom';
 
 const GRID = 0.05;
@@ -193,8 +194,11 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     queueMicrotask(() => { placeShadows(); render(); });
     markers.visible = on && !meshGroup && !gsOn;
     if (meshGroup) meshGroup.visible = on && !gsOn;
-    oldBtn.style.display = on && meshGroup && !gsOn ? '' : 'none';
-    gsBtn.style.display = on && splatInfo(room) ? '' : 'none';
+    // 12/25 user: always shown inside, greyed out with the reason when this room has no mesh / 3DGS (tap = why)
+    oldBtn.style.display = on && !gsOn ? '' : 'none';
+    gsBtn.style.display = on ? '' : 'none';
+    setOff(oldBtn, !meshGroup);
+    setOff(gsBtn, !splatInfo(room));
     if (on && gsOn) status.textContent = '3DGS 보기: 찍은 그대로의 방이에요 (원래 가구도 함께 보여요). 바닥 누르기나 W·A·S·D로 걷고 E·Q로 위아래. 영상 찍은 높이에서 가장 선명해요.';
     else if (on) status.textContent = meshGroup
       ? '바닥을 누르거나 W·A·S·D(방향키)로 걸어요. E·Q로 위아래, Shift는 빠르게. [기존 가구 보이기]로 원래 있던 가구를 켜고 끌 수 있어요.'
@@ -332,8 +336,13 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     if (inside) { setInside(true); rebuildShell(); }
     render();
   }
+  function setOff(b: HTMLButtonElement, off: boolean) {
+    b.classList.toggle('off', off);
+    b.setAttribute('aria-disabled', String(off));
+  }
   gsBtn.onclick = async () => {
     if (!room) return;
+    if (gsBtn.classList.contains('off')) { status.textContent = meshHint(room.room, 'gs'); return; }
     if (gsOn) return setGs(false);
     gsBtn.disabled = true;
     try {
@@ -347,6 +356,10 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   };
 
   oldBtn.onclick = () => {
+    if (oldBtn.classList.contains('off')) {
+      status.textContent = room && meshPath(room) ? '3D 메시를 불러오는 중이에요…' : meshHint(room?.room, 'mesh');
+      return;
+    }
     showOld = !showOld;
     oldBtn.textContent = showOld ? '기존 가구 숨기기' : '기존 가구 보이기';
     meshGroup?.traverse((o) => { if (o.name.startsWith('contents')) o.visible = showOld; });

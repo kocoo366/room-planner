@@ -7,6 +7,7 @@ import type { RoomJson } from '../room/model';
 import { footprint } from '../editor/geom';
 import { openFurnitureDetail } from '../furniture/detail';
 import { h, pager } from './dom';
+import { videoTag } from './video';
 
 export interface HomeNav {
   openRoom: (id: string, step: 'shape' | 'place' | 'done', layoutId?: string) => void;
@@ -155,8 +156,12 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   function roomCard(r: RoomRow) {
     const s = roomSize(r.room);
     const merged = Array.isArray(r.room.merged_from);
+    const hasMesh = !!(r.room as { mesh?: { path?: string } }).mesh?.path;
+    const vt = videoTag(r.room, hasMesh);
     const badges = [
       merged ? h('span', { class: 'tag' }, '여러 지점 합침') : null,
+      hasMesh ? h('span', { class: 'tag ok' }, '3D 메시') : null,
+      vt ? h('span', { class: `tag ${vt.cls}`.trim() }, vt.text) : null,
       r.room.user_corrected ? h('span', { class: 'tag ok' }, '확인함') : r.room.scale?.confidence === 'low' ? h('span', { class: 'tag warn' }, '크기 확인 필요') : null,
     ];
     const key = `r:${r.id}`;

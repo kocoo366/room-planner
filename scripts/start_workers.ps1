@@ -1,4 +1,4 @@
-﻿# 집 PC: 방 작업자(Windows) + 가구 작업자(WSL Ubuntu)를 한 번에 켭니다. (12/24)
+﻿# 집 PC: 방 작업자(Windows) + 가구 작업자(WSL Ubuntu) + Syncthing + 영상 작업자를 한 번에 켭니다. (12/24, 12/25)
 # 바탕화면 [작업자 켜기] 아이콘 -> scripts\start_workers.bat -> 이 파일.
 # 1) 최신 코드 받기(git pull)  2) 이미 켜진 작업자는 건너뜀(두 번 켜지면 같은 작업을 둘이 가져감)
 # 3) 각 작업자를 제목 붙은 창으로 켬. 끄기: 그 창에서 Ctrl+C 또는 창 닫기.
@@ -6,10 +6,10 @@ $ErrorActionPreference = 'Continue'
 $repo = 'C:\dev\room-planner'
 Set-Location $repo
 
-Write-Host '[1/3] 최신 코드: start_workers.bat이 이 파일을 열기 전에 받았습니다 (git pull).'
+Write-Host '[1/5] 최신 코드: start_workers.bat이 이 파일을 열기 전에 받았습니다 (git pull).'
 Write-Host ('  브랜치: ' + (git -C $repo branch --show-current))
 
-Write-Host '[2/3] 방 작업자...'
+Write-Host '[2/5] 방 작업자...'
 $room = Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
   Where-Object { $_.CommandLine -like '*local_worker.py*' }
 if ($room) {
@@ -20,7 +20,7 @@ if ($room) {
   Write-Host '  켰습니다 (새 창).'
 }
 
-Write-Host '[3/3] 가구 작업자 (WSL Ubuntu)...'
+Write-Host '[3/5] 가구 작업자 (WSL Ubuntu)...'
 # WSL 기본 배포판이 Ubuntu가 아닐 수 있음(Docker Desktop을 쓰면 docker-desktop이 기본) -> Ubuntu를 직접 지정
 $distro = (wsl.exe -l -q) | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ -like 'Ubuntu*' } | Select-Object -First 1
 if (-not $distro) {
@@ -37,6 +37,29 @@ if (-not $distro) {
     Start-Process wsl.exe -ArgumentList ('-d ' + $distro + ' -e bash -lc "' + $wslCmd + '"')
     Write-Host '  켰습니다 (새 창).'
   }
+}
+
+Write-Host '[4/5] Syncthing (사무실 PC에서 영상 받기)...'
+if (Get-Process syncthing -ErrorAction SilentlyContinue) {
+  Write-Host '  이미 켜져 있어 건너뜁니다.'
+} elseif (Get-Command syncthing -ErrorAction SilentlyContinue) {
+  Start-Process syncthing -ArgumentList '--no-browser' -WindowStyle Minimized
+  Write-Host '  켰습니다 (작게 접힌 창). 설정 화면: http://127.0.0.1:8384'
+} else {
+  Write-Host '  Syncthing이 설치되어 있지 않습니다 (worker/README 영상 받기). 영상 작업은 건너뜁니다.' -ForegroundColor Yellow
+}
+
+Write-Host '[5/5] 영상 작업자...'
+$video = Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
+  Where-Object { $_.CommandLine -like '*video_worker.py*' }
+if ($video) {
+  Write-Host '  이미 켜져 있어 건너뜁니다.'
+} elseif (-not (Test-Path 'C:\dev\rp-video')) {
+  Write-Host '  공유 폴더 C:\dev\rp-video 가 없어 건너뜁니다 (Syncthing 폴더 "360 영상").' -ForegroundColor Yellow
+} else {
+  $cmd = "`$Host.UI.RawUI.WindowTitle = '영상 작업자 (집 PC)'; Set-Location '$repo'; & '$repo\.venv\Scripts\python.exe' worker\video_worker.py"
+  Start-Process powershell -ArgumentList '-NoExit', '-Command', $cmd
+  Write-Host '  켰습니다 (새 창).'
 }
 
 Write-Host ''
