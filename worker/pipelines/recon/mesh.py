@@ -15,6 +15,7 @@ import numpy as np
 
 from . import depth as depth_mod
 from . import cubemap
+from . import people
 from .cubemap import quat_to_rotmat
 
 FOV = 90.0  # cube faces
@@ -133,6 +134,9 @@ def build(work: str, txt: str, plan_from_sfm, ceiling_m: float, out_glb: str, lo
         if mk not in masks:
             masks[mk] = cubemap.low_lat_mask(fi, size, cubemap.TRIPOD_MIN_LAT if tripod else cubemap.VIDEO_MIN_LAT)
         d[masks[mk]] = 0
+        pm = people.load(work, name, d.shape)  # 12/25: people found in this frame (recon/people.py)
+        if pm is not None:
+            d[pm] = 0
         if (d > 0).sum() < 200:  # 12/25 meeting room: a face with no depth left (all masked / too near) makes Open3D abort
             continue
         f = size / 2.0

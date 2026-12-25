@@ -19,6 +19,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'worker'))
 from pipelines.recon import align, sfm  # noqa: E402
 from pipelines.recon import mesh as mesh_mod  # noqa: E402
+from pipelines.recon import people as people_mod  # noqa: E402
 from pipelines.recon import split as split_mod  # noqa: E402
 
 EXT = 'C:/dev/_ext'
@@ -111,6 +112,9 @@ def main():
     paths.update(dict(zip(spot_names, a.spots)))
     sfm.write_faces(paths, os.path.join(work, 'images'), a.face)
     print(f'faces written ({time.time() - t0:.0f} s)', flush=True)
+    # 12/25: people (the photographer, reflections) found in every video frame before SfM/mesh/texture use them
+    people_mod.make(work, {os.path.splitext(n)[0]: os.path.join(frames_dir, n) for n in video}, a.face,
+                    log=lambda m: print(m, flush=True))
 
     vids = [os.path.splitext(n)[0] for n in video]
     print(f'COLMAP: features -> matching -> {a.mapper} mapper (no output until each step ends; see recon.log)', flush=True)

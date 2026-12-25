@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from . import cubemap
+from . import people
 from .cubemap import quat_to_rotmat
 
 RES = 100          # texels per metre (1 cm)
@@ -129,7 +130,7 @@ def _bilinear(img, x, y):
             + I[y0 + 1, x0] * (1 - fx) * fy + I[y0 + 1, x0 + 1] * fx * fy)
 
 
-def _paint(P, N, frames, depths, images, size, tol=OCC_TOL, bad=None):
+def _paint(P, N, frames, depths, images, size, tol=OCC_TOL, bad=None, pmask=None):
     """P: h x w x 3 texel centres, N: surface normal (toward the room). Returns h x w x 3 uint8, mask."""
     h, w = P.shape[:2]
     Q = P.reshape(-1, 3)
@@ -157,6 +158,11 @@ def _paint(P, N, frames, depths, images, size, tol=OCC_TOL, bad=None):
         ok &= lat > (cubemap.TRIPOD_MIN_LAT if is_tripod else cubemap.VIDEO_MIN_LAT)
         if bad is not None:
             ok &= ~bad
+        pm = pmask(name) if pmask is not None else None  # 12/25: a person in this frame (recon/people.py)
+        if pm is not None:
+            mi = np.clip(((v + 1) / 2 * pm.shape[0]).astype(int), 0, pm.shape[0] - 1)
+            mj = np.clip(((u + 1) / 2 * pm.shape[1]).astype(int), 0, pm.shape[1] - 1)
+            ok &= ~pm[mi, mj]
         ri = np.clip(((v + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
         rj = np.clip(((u + 1) / 2 * RAY_PX).astype(int), 0, RAY_PX - 1)
         hit = depths[k][ri, rj]
@@ -370,6 +376,13 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
                 cache[name] = cv2.cvtColor(cv2.imread(os.path.join(work, 'images', name)), cv2.COLOR_BGR2RGB)
         return cache[name]
 
+    pcache = {}
+
+    def pmask(name):
+        if name not in pcache:
+            pcache[name] = None if name.startswith('f5/') else people.load(work, name)
+        return pcache[name]
+
     L = np.asarray(layout_poly, float)
     ccw = np.sum(L[:, 0] * np.roll(L[:, 1], -1) - np.roll(L[:, 0], -1) * L[:, 1]) > 0
     out = []
@@ -398,7 +411,7 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
         off = (wall_offsets or {}).get(i)
         tol = 0.08 + (abs(off) if off is not None else 0.2)
         P = _displace(P, N, scene_rc)
-        img, mask = _paint(P, N, frames, depths, images, size, 0.08)
+        img, mask = _paint(P, N, frames, depths, images, size, 0.08, pmask=pmask)
         seen_pct = mask.mean() * 100
         if behind is not None:
             # wall right behind existing furniture: the photos there show the furniture, not the wall
@@ -435,7 +448,7 @@ def build(work, txt, plan_from_sfm, full_mesh_path, layout_poly, floor, ceil, lo
             if len(low):
                 dd, _ = cKDTree(low[:, [0, 2]]).query(P.reshape(-1, 3)[:, [0, 2]], distance_upper_bound=FLOOR_MARGIN)
                 bad = np.isfinite(dd)  # floor right next to furniture: contact shadows / edges (dark outlines)
-        img, mask = _paint(P, N, frames, depths, images, size, 0.08, bad)
+        img, mask = _paint(P, N, frames, depths, images, size, 0.08, bad, pmask=pmask)
         seen_pct = mask.mean() * 100
         if mask.any():
             # dark leftovers on a light floor / ceiling (chair legs, cables, shadows the mesh did not catch)

@@ -193,8 +193,11 @@ def finish(cap):
 
 def step(sb, cap):
     st = cap.state()
-    if st.get('status') in ('done', 'error'):
+    if st.get('status') in ('done', 'error') and st.get('manifest_made') == cap.m.get('made'):
         return
+    if st.get('status') in ('done', 'error'):  # the same capture sent again (new manifest): process it again
+        print(f'{cap.tag}: sent again -> processing again', flush=True)
+        st = cap.save(status='again', manifest_made=cap.m.get('made'))
     if not cap.files_ready():
         if st.get('status') != 'syncing':
             cap.save(status='syncing')
@@ -208,7 +211,7 @@ def step(sb, cap):
         return
     if st.get('status') not in ('merge',):
         print(f'{cap.tag}: {len(ids)} spot(s), video {cap.m["video"][0]} -> recon', flush=True)
-        cap.save(status='processing', rooms=ids)
+        cap.save(status='processing', rooms=ids, manifest_made=cap.m.get('made'))
         set_video(sb, ids, tag=cap.tag, status='processing', stage='시작')
         t0 = time.time()
         if len(ids) == 1:
