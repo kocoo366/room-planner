@@ -1,5 +1,6 @@
 // Home "내 공간" (12/21 UX pass): rooms as project cards (like 오늘의집 3D "내 프로젝트" / IKEA Kreativ "my rooms"),
 // what is still being made, and my furniture. One obvious next action per card.
+import { confirmModal } from './modal';
 import { pendingCaptures, SENT_STATUS, type SentCapture } from './sent-captures';
 import { supabase, outputUrl, type Job } from '../api/client';
 import { deleteRoom, listRooms, type RoomRow } from '../api/rooms';
@@ -108,14 +109,16 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   }
   delBtn.onclick = async () => {
     if (!picked.size) return;
-    // second tap within 4 s confirms (no browser dialogs), same as the furniture list
-    if (!delBtn.dataset.armed || Date.now() - Number(delBtn.dataset.armed) > 4000) {
-      delBtn.dataset.armed = String(Date.now());
-      delBtn.textContent = `${picked.size}개 삭제 — 한 번 더 누르세요`;
-      setTimeout(() => { delete delBtn.dataset.armed; updateBar(); }, 4000);
-      return;
-    }
-    delete delBtn.dataset.armed;
+    const names = [...picked].map((k) => {
+      const id = k.slice(2);
+      return k[0] === 'r' ? lastRooms.find((x) => x.id === id)?.name ?? '방' : lastFurn.find((x) => x.id === id)?.name ?? '가구';
+    });
+    const ok = await confirmModal({
+      title: `${picked.size}개를 삭제할까요?`,
+      body: `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}개` : ''}. 목록에서 사라져요 (파일은 남아서 되살릴 수 있어요).`,
+      ok: '삭제', danger: true,
+    });
+    if (!ok) return;
     delBtn.disabled = true;
     try {
       for (const k of picked) {

@@ -540,3 +540,11 @@ button.card.furn:active { transform: scale(0.98); }
 .status.warn { color: var(--orange, #ff9f0a); }
 .status.err { color: var(--red, #ff453a); }
 .hint.proto { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-m); background: var(--orange-soft); color: var(--label-2, inherit); }
+
+/* 12/26 confirm modal (replaces "tap again within 4 s") */
+dialog.modal { width: min(420px, calc(100vw - 32px)); padding: var(--sp-5); border: 0; border-radius: var(--r-l); background: var(--bg-1); color: inherit; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog.modal h3 { margin: 0 0 var(--sp-2); font-size: 19px; letter-spacing: -0.02em; }
+dialog.modal .hint { margin: 0 0 var(--sp-4); }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+dialog.modal .btn.danger { background: var(--red); color: #fff; }

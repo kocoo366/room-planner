@@ -1,5 +1,6 @@
 // T08 room editor (M3): plan view (SVG) with draggable corners, wall lengths, doors/windows, ceiling height,
 // one-wall-length scale fix (M2 low confidence), 3D preview, save to rooms. Also the manual fallback (new room).
+import { confirmModal } from '../shared/modal';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { h } from '../shared/dom';
@@ -424,8 +425,8 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     }
   }
 
-  picker.onchange = () => {
-    if (dirty && !confirmDiscard()) {
+  picker.onchange = async () => {
+    if (dirty && !(await confirmDiscard())) {
       picker.value = current?.id ?? '';
       return;
     }
@@ -435,13 +436,8 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     dirty = true;
     saveBtn.disabled = !current;
   };
-  // no browser confirm() dialogs: a second tap within 4 s confirms
-  let discardArmed = 0;
-  function confirmDiscard(): boolean {
-    if (Date.now() - discardArmed < 4000) return true;
-    discardArmed = Date.now();
-    status.textContent = '저장하지 않은 변경이 있어요. 한 번 더 고르면 버리고 이동합니다.';
-    return false;
+  function confirmDiscard(): Promise<boolean> {
+    return confirmModal({ title: '저장하지 않은 변경이 있어요', body: '버리고 넘어갈까요? 저장하려면 [취소]를 누르고 [저장]하세요.', ok: '버리고 넘어가기', danger: true });
   }
 
   saveBtn.onclick = async () => {
@@ -466,16 +462,9 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     }
   };
 
-  // delete: second tap within 4 s confirms (no browser dialogs)
-  let delArmed = 0;
   delBtn.onclick = async () => {
     if (!current) return;
-    if (Date.now() - delArmed > 4000) {
-      delArmed = Date.now();
-      status.textContent = `"${current.name ?? '방'}"을(를) 삭제할까요? 4초 안에 [방 삭제]를 한 번 더 누르세요.`;
-      return;
-    }
-    delArmed = 0;
+    if (!(await confirmModal({ title: `"${current.name ?? '방'}"을(를) 삭제할까요?`, body: '목록에서 사라져요 (파일은 남아서 되살릴 수 있어요).', ok: '삭제', danger: true }))) return;
     try {
       await deleteRoom(current);
       const gone = current;
@@ -521,8 +510,8 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     autoBtn.disabled = false;
   };
 
-  mergeBtn.onclick = () => {
-    if (dirty && !confirmDiscard()) return;
+  mergeBtn.onclick = async () => {
+    if (dirty && !(await confirmDiscard())) return;
     openMerge(rows, (row) => {
       rows.unshift(row);
       picker.prepend(h('option', { value: row.id }, row.name ?? '방'));

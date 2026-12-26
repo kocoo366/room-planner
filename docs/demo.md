@@ -64,7 +64,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
   - 2 generation failures. About 5 min per object on a T4.
 - **Q2 room size:**
   - 360 tripod: 1.3-3.0 % mean wall error on the meeting room. The guided tablet capture gave 4.8-13.9 %.
-  - Video flow (12/26, camera -> 집 PC -> web, ~10 min): meeting room 4.29 x 3.62 m, 1.0 % mean wall error, ceiling +3.7 %.
+  - Video flow (12/26 final test, camera -> web import -> 집 PC -> web, 13 min): meeting room 4.20 x 3.56 m, 0.6 % mean wall error, ceiling +1.8 %.
   - Large open lounge: built-ins are read as walls (about 0.6x). A depth check (MoGe-2) cuts the main-room error from 35 % to 8 % (3 photos) and leaves the closed room unchanged.
 - **Furniture size from the tripod photo**: air purifier (12/22) 42.5 x 25 x 65 cm vs 45 x 24 x 63 (-6 / +4 / +3 %); 12/23 with the silhouette fit (angled items): meeting chair 57 x 63 x 91 vs about 50 x 60 x 90, meeting table 288 x 123 x 81 vs about 300 x 110 x 70 (height includes a water bottle on the table).
 
