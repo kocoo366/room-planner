@@ -528,3 +528,14 @@ button.card.furn:active { transform: scale(0.98); }
 .st-status { margin: var(--sp-1) var(--sp-2) var(--sp-2); font-size: 14px; line-height: 1.45; }
 .st-status small { display: block; color: var(--label-2); font-size: 12px; }
 @media (max-width: 600px) { #station:not(.busy) .st-label, #station.busy .st-who, #info { display: none; } .st-pill { padding: 0 var(--sp-2); } }
+
+/* 12/26 camera import (web replaces import_360.py) */
+.camera-import { margin-top: var(--sp-3); }
+.import-groups { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0; }
+.import-group { display: block; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-m, 12px); background: var(--bg-2); cursor: pointer; }
+.import-group input { margin-right: var(--sp-2); transform: scale(1.2); }
+.import-group.off { opacity: 0.55; cursor: default; }
+.import-opts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); align-items: center; }
+.status.ok { color: var(--green, #30d158); }
+.status.warn { color: var(--orange, #ff9f0a); }
+.status.err { color: var(--red, #ff453a); }

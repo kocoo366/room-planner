@@ -91,7 +91,16 @@ Claims only `furniture3d`. **Never together with the Colab furniture worker** (e
    `cd ~/room-planner && git pull && ~/rp-venv/bin/python scripts/eval_furniture.py generate ~/q1/35_q1_subset ~/q1/out_512 --local 2>&1 | tee ~/q1/gen_512.log` -> first lines `pipeline: 512`, then `[1/35] ...`.
 3. Score (CPU, ~10-20 min): `~/rp-venv/bin/python scripts/eval_furniture.py score ~/q1/35_q1_subset ~/q1/out_512` -> `~/q1/out_512/q1.md` starts with `Pipeline: 512`. Copy `q1.md`, `q1.json`, `gen.json` and `sheets/` to Windows (`cp -r ~/q1/out_512 /mnt/c/Users/<you>/Downloads/`) for eval.md.
 
-## 360 camera import (program B, PC)
+## 360 camera import from the web (12/26, main way)
+User rule 12/26: nobody should type a command. New room page -> 360 card -> **[📂 카메라에서 가져오기]** (Chrome / Edge on a PC with the Syncthing folder):
+1. Pick the camera's DCIM folder (camera in USB "file transfer"). Photos and videos are grouped by time (> 10 min gap = next room), new groups ticked, already sent ones marked (this browser's localStorage), video-only groups greyed out.
+2. **[집 PC로 보내기]**: the first time it asks for `C:\dev\rp-video` (must hold `.stfolder`; remembered in IndexedDB, the browser may ask "allow" again after a restart). Originals + the first video (with its `_10_` twin) are copied to `C:\dev\rp-video\<YYYYMMDD_HHMM>\`, `manifest.json` last, always `hide_people` + `upload` (same format as `import_360.send_video`): 집 PC fills people + shadows out, uploads the filled photos with their room_layout jobs (params.source `web_import`), then makes the mesh.
+3. Adds `(?d)*.crswap` to `.stignore` of that folder once (Chrome writes `<name>.crswap` while copying; Syncthing must not send those).
+- Nothing goes to the cloud from the browser; originals stay on the camera SD card (not copied to captures/360 any more).
+- If no room worker answers, the page says to turn 집 PC on ([작업자 켜기]); the files wait in the folder meanwhile.
+- Not in the web: a video shot later in a room captured before (`--video-with`) -> the program below.
+
+## 360 camera import (program B, PC; backup since 12/26)
 1. Camera: in-camera stitching ON (.insp = unstitched, not accepted). Tripod 1.4 m (or pass `--tripod`).
 2. Plug in the camera (USB file transfer), then: `.venv\Scripts\python.exe scripts\import_360.py --once`
    - Photos taken less than 10 min apart are treated as one room (spots 1..N). Default `--shape auto` (12/24: box or free outline, whichever follows the ceiling line; finds columns); `--shape free` for L/U rooms; `--per-rect 2` when a U room was shot rectangle by rectangle, 2 photos each.

@@ -3,9 +3,9 @@
 **URL:** https://kocoo366.github.io/room-planner/ . The header shows the commit (`v<sha>`), so you can confirm the deployed version.
 **Devices:**
 - Insta360 X4 Air on a 1.4 m tripod (room and furniture capture).
-- Laptop (home, RTX 2060): browser for the app, `import_360.py`, room worker (`worker/local_worker.py`).
+- Laptop (home, RTX 2060): browser for the app, room worker (`worker/local_worker.py`), video worker.
 - Furniture 3D: Colab free T4 (`worker/worker.ipynb`), or the home laptop in WSL2 (`worker/furniture_worker.py`, TRELLIS 512, setup 12/22). Only one of the two at a time.
-- 사무실 PC (optional; on main since 12/26): the camera is plugged in here; `import_360.py` sends the walk-through video (.insv) + tripod photos to 집 PC by Syncthing (`C:\dev\rp-video`), 집 PC's video worker makes the room mesh (meeting room ~10 min).
+- 사무실 PC (optional; on main since 12/26): the camera is plugged in here; the web page [카메라에서 가져오기] (12/26, Chrome/Edge; `import_360.py` is the backup) sends the walk-through video (.insv) + tripod photos to 집 PC by Syncthing (`C:\dev\rp-video`), 집 PC's video worker makes the room mesh (meeting room ~10 min).
 - Phone (optional): furniture photo.
 - Tablet T20: secondary only (viewer). Decided 12/21.
 
@@ -22,14 +22,14 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 3. **App**: open the URL, check the header sha = latest commit. Top bar ⚙ → [연결 테스트] → ping comes back "done".
 4. **Camera**: charged, in-camera stitching ON, tripod at 1.4 m. USB mode "file transfer" for room import (never install the WinUSB driver on 2E1A:1005).
 5. **Prepared data** (fallback if live capture fails): meeting room 2 (3 spots, merged 3.60 x 4.25 m, glass door found), the U lounge merge (f2803d67), furniture: air purifier from a tripod 360 photo (42.5 x 25 x 65 cm vs real 45 x 24 x 63), meeting chair.
-6. No people in the photos (delete or re-shoot). With the video flow: `import_360.py --hide-people` fills people + shadows on 집 PC (video worker on) and uploads only the filled copies.
+6. No people in the photos: the web import always sends the originals to 집 PC, which fills people + shadows out and uploads only the filled copies (video worker on).
 7. Video flow: 집 PC desktop [작업자 켜기] after any code update (the video worker runs the code it started with); Syncthing running on both PCs; capture hint: one slow lap + once through the middle.
 
 ## Scenario (about 10 min)
 1. **Landing → home "내 공간"**: the landing page shows the three steps; [시작하기] → home: "만드는 중" (jobs in progress and which worker they need), **배치한 방** first (plan with furniture footprints → step 3), room cards (size, area, ceiling, date; sort), my furniture (tap = detail: rename, resize without a new model). Lists are paged.
 2. **New room (360)**: [+ 새 방 만들기] → method cards (360 camera recommended).
    1. Tripod in the room, one photo per spot (big / U rooms: 2 per rectangle).
-   2. Plug the camera in; `scripts/import_360.py` finds the DCIM drive, groups the photos by time and uploads them.
+   2. Plug the camera in (file transfer) → [📂 카메라에서 가져오기] → pick DCIM → groups by time → [집 PC로 보내기] (first time: pick `C:\dev\rp-video`). 집 PC hides people, uploads, makes the rooms; with a video also the mesh.
    3. The laptop worker makes each room in seconds (+ depth check, + door/window suggestions); the card appears on the home screen.
    - Meeting room result: 1.3-3.0 % mean wall error.
 3. **Step 1 모양 확인** (card → plan):
