@@ -1,6 +1,7 @@
 // Recent jobs list with status; polls every 3 s while any job is pending/running.
 import { supabase, type Job } from '../api/client';
 import { h } from './dom';
+import { pendingCaptures, SENT_STATUS } from './sent-captures';
 import { stationBusy } from './station-badge';
 
 const TYPE_LABEL: Record<string, string> = { ping: '연결 테스트', furniture3d: '가구 3D', room_layout: '방 만들기' };
@@ -8,10 +9,11 @@ const STATUS_LABEL: Record<string, string> = { pending: '⏳ 대기 중', runnin
 
 export function mountJobsPanel(root: HTMLElement) {
   const list = h('ul', { class: 'jobs' });
-  const note = h('p', { class: 'hint warn-text', hidden: true }, '노트북이 긴 작업 중이라, 대기 중인 방·가구 작업은 그 작업이 끝난 뒤 처리돼요.');
+  const note = h('p', { class: 'hint warn-text', hidden: true }, '집 PC가 긴 작업 중이라, 대기 중인 방·가구 작업은 그 작업이 끝난 뒤 처리돼요.');
   let anyPending = false;
   const showNote = () => { note.hidden = !(anyPending && stationBusy()); };
   window.addEventListener('station', showNote);
+  window.addEventListener('rp-jobs', () => void refresh());
   let timer: number | undefined;
 
   async function refresh() {
@@ -26,7 +28,9 @@ export function mountJobsPanel(root: HTMLElement) {
       return;
     }
     const jobs = (data ?? []) as Job[];
+    const sent = await pendingCaptures();
     list.replaceChildren(
+      ...sent.map((c) => h('li', { class: 'job pending' }, h('span', {}, `${new Date(c.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 집 PC로 보냄 · ${c.label}`), h('span', {}, SENT_STATUS))),
       ...(jobs.length ? jobs : []).map((j) => {
         const name = (j.params?.name as string) || '';
         const t = new Date(j.created_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
@@ -38,11 +42,11 @@ export function mountJobsPanel(root: HTMLElement) {
         );
       }),
     );
-    if (!jobs.length) list.replaceChildren(h('li', {}, '아직 작업이 없습니다'));
+    if (!jobs.length && !sent.length) list.replaceChildren(h('li', {}, '아직 작업이 없습니다'));
     anyPending = jobs.some((j) => j.status === 'pending');
     showNote();
     clearTimeout(timer);
-    if (jobs.some((j) => j.status === 'pending' || j.status === 'running')) timer = window.setTimeout(refresh, 3000);
+    if (sent.length || jobs.some((j) => j.status === 'pending' || j.status === 'running')) timer = window.setTimeout(refresh, 3000);
   }
 
   root.replaceChildren(h('h3', {}, '최근 작업'), note, list);

@@ -1,5 +1,6 @@
 // Home "내 공간" (12/21 UX pass): rooms as project cards (like 오늘의집 3D "내 프로젝트" / IKEA Kreativ "my rooms"),
 // what is still being made, and my furniture. One obvious next action per card.
+import { pendingCaptures, SENT_STATUS, type SentCapture } from './sent-captures';
 import { supabase, outputUrl, type Job } from '../api/client';
 import { deleteRoom, listRooms, type RoomRow } from '../api/rooms';
 import { deleteFurniture, listAllLayouts, listFurniture, type FurnitureRow, type LayoutRow } from '../api/layouts';
@@ -225,18 +226,19 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
   async function refresh() {
     clearTimeout(timer);
     try {
-      const [rooms, furn, lays, jobsRes] = await Promise.all([
+      const [rooms, furn, lays, jobsRes, sent] = await Promise.all([
         listRooms(),
         listFurniture(),
         listAllLayouts(),
         supabase().from('jobs').select('id,type,status,params,error,created_at,updated_at').neq('type', 'ping')
           .in('status', ['pending', 'running', 'error']).order('created_at', { ascending: false }).limit(12),
+        pendingCaptures(),
       ]);
       lastRooms = rooms;
       lastFurn = furn;
       lastLayouts = lays;
       render();
-      jobsBox(jobsRes.data as Job[] | null);
+      jobsBox(jobsRes.data as Job[] | null, sent);
     } catch (e) {
       status.textContent = (e as Error).message;
     }
@@ -281,7 +283,7 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
     furnPager.replaceChildren(pager(furn.length, page.furn, PAGE.furn, go('furn')));
   }
 
-  function jobsBox(data: Job[] | null) {
+  function jobsBox(data: Job[] | null, sent: SentCapture[]) {
     {
       // in progress: hide helper jobs (spot alignment) and anything older than a day (stale test jobs)
       const day = Date.now() - 864e5;
@@ -289,18 +291,20 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
         (j) => (j.params as { mode?: string })?.mode !== 'spot_align' && Date.parse(j.created_at) > day,
       );
       making.replaceChildren(
-        ...(jobs.length
+        ...(jobs.length || sent.length
           ? [h('h3', {}, '만드는 중'),
-            h('ul', { class: 'jobs' }, ...jobs.map((j) => {
+            h('ul', { class: 'jobs' },
+              ...sent.map((c) => h('li', { class: 'job pending' }, h('span', {}, `${when(new Date(c.at).toISOString())} 집 PC로 보냄 · ${c.label}`), h('span', {}, SENT_STATUS))),
+              ...jobs.map((j) => {
               const what = j.type === 'room_layout' ? `방 · ${(j.params?.name as string) || '360 사진'}` : `가구 3D · ${(j.params?.name as string) || ''}`;
               const st = j.status === 'pending'
-                ? (j.type === 'room_layout' ? '대기 중 — 노트북 작업자가 켜져 있어야 해요' : '대기 중 — Colab 작업자가 켜져 있어야 해요')
+                ? (j.type === 'room_layout' ? '대기 중 — 집 PC 작업자가 켜져 있어야 해요' : '대기 중 — Colab 작업자가 켜져 있어야 해요')
                 : j.status === 'running' ? '처리 중…' : '실패';
               return h('li', { class: `job ${j.status}` }, h('span', {}, `${when(j.created_at)} ${what}`), h('span', { title: j.error ?? '' }, st));
             }))]
           : []),
       );
-      if (jobs.some((j) => j.status !== 'error') && !selecting) timer = window.setTimeout(refresh, 4000);
+      if ((sent.length || jobs.some((j) => j.status !== 'error')) && !selecting) timer = window.setTimeout(refresh, 4000);
     }
   }
   return { refresh: () => { if (selecting) setSelecting(false); refresh(); } };

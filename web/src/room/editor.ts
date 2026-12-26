@@ -62,7 +62,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
   const nextBtn = h('button', { type: 'button', class: 'btn primary next' }, '다음: 가구 놓기 →');
   nextBtn.onclick = () => { if (current) hooks.onNext?.(current); };
   const mergeBtn = h('button', { type: 'button', class: 'btn' }, '지점 합치기');
-  const autoBtn = h('button', { type: 'button', class: 'btn', title: '360 사진에서 문과 창문을 찾아 제안해요 (노트북 작업자 필요)' }, '문·창문 자동 찾기');
+  const autoBtn = h('button', { type: 'button', class: 'btn', title: '360 사진에서 문과 창문을 찾아 제안해요 (집 PC 작업자 필요)' }, '문·창문 자동 찾기');
   const status = h('div', { class: 'status' });
   const banner = h('div', { class: 'banner' });
   const svg = svgEl('svg', { class: 'plan' });
@@ -504,7 +504,7 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
     try {
       const job = await createJob('room_layout', { mode: 'openings', room_id: id, name: `문·창문 찾기 · ${current.name ?? ''}` });
       const done = await waitForJob(job.id, (j) => {
-        status.textContent = j.status === 'pending' ? '문·창문 찾기 대기 중… (노트북 작업자가 켜져 있어야 해요)' : '사진에서 문·창문 찾는 중… (벽마다 몇 초, CPU면 1분 정도)';
+        status.textContent = j.status === 'pending' ? '문·창문 찾기 대기 중… (집 PC 작업자가 켜져 있어야 해요)' : '사진에서 문·창문 찾는 중… (벽마다 몇 초, CPU면 1분 정도)';
       }, 3000, 10 * 60 * 1000);
       if (done.status === 'error') throw new Error(done.error ?? '실패');
       const ops = ((done.result as { openings?: { type: string }[] }).openings ?? []);

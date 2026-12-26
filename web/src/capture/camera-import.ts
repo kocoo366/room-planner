@@ -7,6 +7,7 @@
 // Needs the File System Access API (Chrome / Edge on a PC).
 import { isAlive, listWorkers } from '../api/workers';
 import { h } from '../shared/dom';
+import { addSentCapture } from '../shared/sent-captures';
 
 const GROUP_GAP_MIN = 10; // same as import_360.GROUP_GAP_MIN
 const SENT_KEY = 'rp.cameraSent';
@@ -294,12 +295,14 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
         // manifest last: the worker starts once every listed file has arrived with this size
         await new Blob([JSON.stringify(manifest, null, 1)], { type: 'application/json' }).stream()
           .pipeTo(await (await dir.getFileHandle('manifest.json', { create: true })).createWritable());
+        addSentCapture({ tag: g.tag, label: `360 ${pad(g.time.getMonth() + 1)}-${pad(g.time.getDate())} ${pad(g.time.getHours())}:${pad(g.time.getMinutes())} (사진 ${n}장${vid ? ' + 영상' : ''})`, at: Date.now() });
         for (const i of [...g.photos, ...g.videos]) sent[i.name] = g.tag;
         localStorage.setItem(SENT_KEY, JSON.stringify(sent));
         g.sent = true;
         g.pick.checked = false;
       }
       render();
+      window.dispatchEvent(new Event('rp-jobs')); // job lists show "집 PC로 보냄" at once
       const workers = await listWorkers().catch(() => null);
       const on = !!workers?.some((w) => w.kind === 'room' && isAlive(w));
       const hasVid = chosen.some((g) => g.videos.length);

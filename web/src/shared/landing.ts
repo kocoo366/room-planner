@@ -11,7 +11,7 @@ export function mountLanding(root: HTMLElement, nav: { start: () => void; newRoo
         h('button', { type: 'button', class: 'btn primary big', onclick: nav.start }, '시작하기 →'),
         h('button', { type: 'button', class: 'btn big', onclick: nav.newRoom }, '새 방 만들기'))),
     h('ol', { class: 'steps' },
-      h('li', {}, h('b', {}, '방 만들기'), h('span', {}, '360 카메라로 찍고 노트북에 연결')),
+      h('li', {}, h('b', {}, '방 만들기'), h('span', {}, '360 카메라로 찍고 PC에 연결')),
       h('li', {}, h('b', {}, '모양 확인'), h('span', {}, '벽 길이·높이를 확인하고 고치기')),
       h('li', {}, h('b', {}, '가구 놓기'), h('span', {}, '가구 사진 → 3D, 끌어서 배치')))));
 }
