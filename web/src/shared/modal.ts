@@ -16,6 +16,7 @@ export function confirmModal(o: ConfirmOpts): Promise<boolean> {
     const close = (v: boolean) => {
       if (done) return;
       done = true;
+      window.removeEventListener('hashchange', onHash);
       dlg.close();
       dlg.remove();
       resolve(v);
@@ -24,6 +25,8 @@ export function confirmModal(o: ConfirmOpts): Promise<boolean> {
     ok.addEventListener('click', () => close(true));
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(false); }); // Esc
     dlg.addEventListener('click', (e) => { if (e.target === dlg) close(false); }); // tap outside the box
+    const onHash = () => close(false); // the page changed underneath (browser back): never leave the box open
+    window.addEventListener('hashchange', onHash, { once: true });
     document.body.append(dlg);
     dlg.showModal();
     cancel.focus(); // a stray Enter does not delete
