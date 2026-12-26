@@ -539,3 +539,4 @@ button.card.furn:active { transform: scale(0.98); }
 .status.ok { color: var(--green, #30d158); }
 .status.warn { color: var(--orange, #ff9f0a); }
 .status.err { color: var(--red, #ff453a); }
+.hint.proto { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-m); background: var(--orange-soft); color: var(--label-2, inherit); }

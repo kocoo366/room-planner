@@ -220,7 +220,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
       if (p !== 'granted') p = await d.requestPermission({ mode: 'readwrite' });
       if (p === 'granted') return d;
     }
-    say('처음 한 번: 집 PC로 보내는 폴더(C:\\dev\\rp-video, Syncthing "360 영상")를 고르세요.');
+    say('처음 한 번: 집 PC로 보내는 폴더(C:\\dev\\rp-video, Syncthing "360 영상")를 고르세요. (시제품이라 필요한 단계예요)');
     try {
       d = await picker()!({ id: 'rp-video', mode: 'readwrite' });
     } catch {
@@ -324,5 +324,6 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
       h('label', { class: 'field' }, '카메라 높이 (m) ', tripod),
       h('label', { class: 'field' }, '찍은 방식 ', perRect)),
     h('div', { class: 'actions' }, sendBtn),
+    h('div', { class: 'hint proto' }, '시제품 안내: 지금은 따로 서버를 두지 않고, 처리용 집 PC로 PC끼리 직접 보내요 (영상은 클라우드에 올리지 않음). 그래서 처음 한 번 받는 폴더(C:\\dev\\rp-video)를 고르고 집 PC가 켜져 있어야 해요. 정식 서비스에서는 서버로 바로 올라가서 이 단계가 없어요.'),
     status);
 }
