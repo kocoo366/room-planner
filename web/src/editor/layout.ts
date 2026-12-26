@@ -6,7 +6,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { h, pager } from '../shared/dom';
 import { createViewer } from '../shared/viewer';
 import { outputUrl } from '../api/client';
-import { listRooms, type RoomRow } from '../api/rooms';
+import { getRoom, listRooms, saveRoom, type RoomRow } from '../api/rooms';
+import { confirmModal } from '../shared/modal';
 import { listFurniture, listLayouts, saveLayout, type FurnitureRow, type LayoutRow, type Scene } from '../api/layouts';
 import { wallEnds, wallLength } from '../room/model';
 import { downloadModelPng, exportGLB, safeName } from './export';
@@ -201,7 +202,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     oldBtn.style.display = on && !gsOn ? '' : 'none';
     gsBtn.style.display = on ? '' : 'none';
     setOff(oldBtn, !meshGroup);
-    setOff(gsBtn, !splatInfo(room));
+    gsLabel();
     if (on && gsOn) status.textContent = '3DGS 보기: 찍은 그대로의 방이에요 (원래 가구도 함께 보여요). 바닥 누르기나 W·A·S·D로 걷고 E·Q로 위아래. 영상 찍은 높이에서 가장 선명해요.';
     else if (on) status.textContent = meshGroup
       ? '바닥을 누르거나 W·A·S·D(방향키)로 걸어요. E·Q로 위아래, Shift는 빠르게. [기존 가구 보이기]로 원래 있던 가구를 켜고 끌 수 있어요.'
@@ -324,6 +325,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       controls.update();
     }
     gsBtn.textContent = on ? '메시로 보기' : '3DGS로 보기';
+    if (!on) gsLabel(); // no 3DGS yet: '3DGS 만들기' or its progress
     // out of the scene, not just invisible: Spark kept drawing a hidden SplatMesh (12/25 test: [메시로 보기] still
     // showed the splats)
     // the SparkRenderer too: it keeps drawing its last accumulated splats until its next update
@@ -345,8 +347,64 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     b.classList.toggle('off', off);
     b.setAttribute('aria-disabled', String(off));
   }
+  // ---------- 12/26 (user): [3DGS 만들기] for rooms whose mesh came from the video flow ----------
+  // room.splat_request {status requested|processing|done|error, stage, error} is set here and run by 집 PC's
+  // video worker (scripts/splat_make.py); this page polls the room until room.splat appears.
+  type SplatReq = { status: string; stage?: string; error?: string };
+  const splatReq = (r: RoomRow | null) => ((r?.room as { splat_request?: SplatReq } | undefined)?.splat_request) ?? null;
+  const canMakeSplat = (r: RoomRow | null) => !!(r?.room as { mesh?: { tag?: string } } | undefined)?.mesh?.tag?.startsWith('v_');
+  const splatBusy = (r: RoomRow | null) => ['requested', 'processing'].includes(splatReq(r)?.status ?? '');
+  let splatTimer = 0;
+  function gsLabel() {
+    if (gsOn) return;
+    const has = !!splatInfo(room);
+    const busy = splatBusy(room);
+    gsBtn.textContent = has ? '3DGS로 보기' : busy ? `3DGS ${splatReq(room)?.status === 'requested' ? '요청됨' : '만드는 중'}…` : canMakeSplat(room) ? '3DGS 만들기' : '3DGS로 보기';
+    setOff(gsBtn, !has && (busy || !canMakeSplat(room)));
+  }
+  function pollSplat() {
+    clearTimeout(splatTimer);
+    if (!room || !splatBusy(room)) return;
+    const id = room.id;
+    splatTimer = window.setTimeout(async () => {
+      const fresh = await getRoom(id).catch(() => null);
+      if (!fresh || room?.id !== id) return;
+      room = { ...room, room: fresh.room };
+      const req = splatReq(room);
+      if (splatInfo(room)) status.textContent = '3DGS가 완성됐어요. [3DGS로 보기]를 눌러 보세요.';
+      else if (req?.status === 'error') status.textContent = `3DGS 만들기 실패: ${req.error ?? '이유 모름'}. [3DGS 만들기]로 다시 시도할 수 있어요.`;
+      else if (inside) status.textContent = `집 PC에서 3DGS를 만드는 중이에요: ${req?.stage ?? '대기'} (모두 약 15분).`;
+      gsLabel();
+      pollSplat();
+    }, 10_000);
+  }
+  async function requestSplat() {
+    if (!room) return;
+    const ok = await confirmModal({
+      title: '이 방의 3DGS를 만들까요?',
+      body: '집 PC가 약 15분 동안 사진 같은 3D 보기(3DGS)를 만들어요. 그동안 다른 방·가구 작업은 기다려요. 방 하나에 약 30 MB를 써요 (무료 저장 공간 1 GB). 이 화면을 닫아도 집 PC에서 계속 만들어요.',
+      ok: '만들기',
+    });
+    if (!ok || !room) return;
+    try {
+      const fresh = (await getRoom(room.id)) ?? room;
+      const next = { ...fresh.room, splat_request: { status: 'requested', at: new Date().toISOString() } } as RoomRow['room'];
+      const saved = await saveRoom(room.id, next);
+      room = { ...room, room: saved.room };
+      status.textContent = '3DGS를 요청했어요. 집 PC 영상 작업자가 곧 시작해요 (모두 약 15분).';
+      gsLabel();
+      pollSplat();
+    } catch (e) {
+      status.textContent = (e as Error).message;
+    }
+  }
+
   gsBtn.onclick = async () => {
     if (!room) return;
+    if (!splatInfo(room)) {
+      if (splatBusy(room)) { status.textContent = `집 PC에서 3DGS를 만드는 중이에요: ${splatReq(room)?.stage ?? '대기'} (모두 약 15분).`; return; }
+      if (canMakeSplat(room)) { await requestSplat(); return; }
+    }
     if (gsBtn.classList.contains('off')) { status.textContent = meshHint(room.room, 'gs'); return; }
     if (gsOn) return setGs(false);
     gsBtn.disabled = true;
@@ -939,6 +997,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
 
   async function loadRoom(r: RoomRow | null) {
     room = r;
+    pollSplat(); // a 3DGS request still running for this room: keep its label up to date
     if (shell) {
       scene.remove(shell);
       disposeGroup(shell);

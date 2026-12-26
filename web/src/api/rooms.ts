@@ -40,3 +40,10 @@ export async function createRoom(room: RoomJson, name: string): Promise<RoomRow>
   if (error) throw new Error(`방 만들기 실패: ${error.message}`);
   return data as RoomRow;
 }
+
+/** One room, fresh from the server (12/26: 3DGS request status). */
+export async function getRoom(id: string): Promise<RoomRow | null> {
+  const { data, error } = await supabase().from('rooms').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(`방을 불러오지 못했습니다: ${error.message}`);
+  return (data as RoomRow) ?? null;
+}

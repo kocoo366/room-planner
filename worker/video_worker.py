@@ -302,6 +302,63 @@ def step(sb, cap):
     finish(cap)
 
 
+SPLAT_STAGES = [('splat step 1/4', '준비 중'), ('splat step 2/4', '3DGS 학습 중 (약 10분)'),
+                ('splat step 3/4', '방에 맞추는 중'), ('splat step 4/4', '올리는 중')]
+
+
+def set_splat_request(sb, room_id, **kw):
+    """room.splat_request {status requested|processing|done|error, stage, at, updated, error?} (contract addition)."""
+    row = sb.table('rooms').select('room').eq('id', room_id).single().execute().data
+    room = row['room'] or {}
+    req = {**(room.get('splat_request') or {}), **kw, 'updated': now()}
+    if kw.get('status') != 'error':
+        req.pop('error', None)
+    sb.table('rooms').update({'room': {**room, 'splat_request': req}}).eq('id', room_id).execute()
+
+
+def splat_step(sb):
+    """12/26 (user): [3DGS 만들기] on the web sets room.splat_request.status = requested; here the four hand steps
+    run as scripts/splat_make.py under laptop_busy, on the recon work dir of the room's mesh (room.mesh.tag)."""
+    rows = sb.table('rooms').select('id,name,room').eq('room->splat_request->>status', 'requested').limit(5).execute().data or []
+    for r in rows:
+        rid, room = r['id'], r['room'] or {}
+        tag = (room.get('mesh') or {}).get('tag')
+        work = os.path.join(os.environ.get('RP_RECON_DIR', 'C:/dev/rp-data/recon'), tag or '-')
+        if not tag or not os.path.exists(os.path.join(work, 'result_global.json')):
+            set_splat_request(sb, rid, status='error', stage='만들 수 없어요',
+                              error='이 방의 영상 처리 기록이 집 PC에 없어요 (영상으로 메시를 만든 방만 돼요)')
+            continue
+        print(f'3DGS {r.get("name") or rid[:8]}: tag {tag}', flush=True)
+        set_splat_request(sb, rid, status='processing', stage='시작')
+        py = sys.executable
+        cmd = [py, os.path.join(ROOT, 'scripts', 'laptop_busy.py'), 'run', '--reason', f'3DGS {tag}', '--',
+               py, '-u', os.path.join(ROOT, 'scripts', 'splat_make.py'), '--tag', tag, '--layout-room', rid]
+        tail = []
+        t0 = time.time()
+        with open(os.path.join(work, 'splat_worker.log'), 'a', encoding='utf-8') as log:
+            log.write(f'\n[{now()}] {" ".join(cmd)}\n')
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=ROOT,
+                                 env={**os.environ, 'RECON_ENABLED': '1', 'PYTHONIOENCODING': 'utf-8'},
+                                 text=True, encoding='utf-8', errors='replace')
+            for line in p.stdout:
+                log.write(line)
+                log.flush()
+                tail = (tail + [line.rstrip()])[-40:]
+                for pre, text in SPLAT_STAGES:
+                    if line.startswith(pre):
+                        print(f'  [{time.strftime("%H:%M:%S")}] 3DGS {text}', flush=True)
+                        set_splat_request(sb, rid, status='processing', stage=text)
+            p.wait()
+        if p.returncode != 0:
+            lines = [t for t in tail if t.strip() and 'busy flag' not in t]
+            msg = next((t for t in reversed(lines) if 'rror' in t or t.startswith(('missing', 'step failed'))), lines[-1] if lines else f'exit {p.returncode}')
+            set_splat_request(sb, rid, status='error', stage='3DGS 만들기 실패', error=msg[:300])
+            print(f'3DGS {tag}: error: {msg[:300]}', flush=True)
+            continue
+        set_splat_request(sb, rid, status='done', stage='3DGS 완성', seconds=round(time.time() - t0))
+        print(f'3DGS {tag}: done in {time.time() - t0:.0f} s', flush=True)
+
+
 def captures(vdir):
     out = []
     for n in sorted(os.listdir(vdir)):
@@ -342,6 +399,10 @@ def main():
                     set_video(sb, cap.state().get('rooms') or [], status='error', stage='영상 처리 실패', error=msg)
                     print(f'{cap.tag}: error: {msg}', flush=True)
         except Exception:  # network hiccup etc.
+            traceback.print_exc()
+        try:
+            splat_step(sb)
+        except Exception:
             traceback.print_exc()
         time.sleep(POLL_S)
 
