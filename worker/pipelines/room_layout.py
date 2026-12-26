@@ -310,8 +310,10 @@ def handle(sb, job):
             pts = depth_check.measure(cv2.resize(original, (4096, 2048), interpolation=cv2.INTER_AREA), room)
             new, rep = depth_check.correct(room, pts)
             if any(r['shift_m'] for r in rep):
-                room['depth_check'] = {'model': depth_check.MODEL_ID, 'horizonnet_polygon': room['floor_polygon'], 'walls': rep}
-                room['floor_polygon'] = new
+                # 12/27: suggestion only, never applied. Its moves are >= MIN_MOVE 0.6 m, and wall moves > 0.5 m are
+                # never automatic (user rule 12/23); the CEO office re-run showed why: it pushed walls 0.6-1.7 m
+                # outward through the column (a self-crossing outline) and past the end wall, so the merge broke.
+                room['depth_check'] = {'model': depth_check.MODEL_ID, 'applied': False, 'suggested_polygon': new, 'walls': rep}
         except Exception as e:  # never lose the HorizonNet result because of the optional check
             print(f'  depth check skipped: {e}')
     out = sb.storage.from_('outputs')
