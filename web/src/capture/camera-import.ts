@@ -45,7 +45,7 @@ function shotTime(name: string, f: File): Date {
 async function jpegSize(f: File): Promise<[number, number] | null> {
   const read = async (pos: number, n: number) => new Uint8Array(await f.slice(pos, pos + n).arrayBuffer());
   let pos = 2;
-  for (let i = 0; i < 64 && pos < f.size; i++) {
+  for (let i = 0; i < 2000 && pos < f.size; i++) { // Insta360 JPGs carry ~5 MB of APP2 preview segments (78 on the X4 Air) before SOF
     const b = await read(pos, 9);
     if (b.length < 4 || b[0] !== 0xff) return null;
     const mk = b[1];
@@ -109,7 +109,9 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
   const status = h('div', { class: 'status' });
   const list = h('div', { class: 'import-groups' });
   const tripod = h('input', { type: 'number', step: '0.01', min: '0.5', max: '2.5', value: localStorage.getItem(TRIPOD_KEY) || '1.4', style: 'width:6em' });
-  const perRect = h('input', { type: 'checkbox' });
+  const perRect = h('select', {},
+    h('option', { value: '0' }, '보통 방 (사진 1장, 또는 여러 곳에서 몇 장)'),
+    h('option', { value: '2' }, 'ㄱ·ㄷ자 방: 사각형 구역마다 2장씩 차례로'));
   const sendBtn = h('button', { type: 'button', class: 'btn primary', style: 'display:none' }, '집 PC로 보내기');
   let groups: Group[] = [];
   let busy = false;
@@ -247,7 +249,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
     try {
       await ignoreSwapFiles(sync);
       const sent = sentMap();
-      const per = perRect.checked ? 2 : 0;
+      const per = +perRect.value;
       for (const [gi, g] of chosen.entries()) {
         const dir = await sync.getDirectoryHandle(g.tag, { create: true });
         const vid = g.videos[0];
@@ -320,7 +322,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
     list,
     h('div', { class: 'import-opts' },
       h('label', { class: 'field' }, '카메라 높이 (m) ', tripod),
-      h('label', { class: 'field' }, perRect, ' ㄱ·ㄷ자 방을 사각형마다 2장씩 찍었어요')),
+      h('label', { class: 'field' }, '찍은 방식 ', perRect)),
     h('div', { class: 'actions' }, sendBtn),
     status);
 }
