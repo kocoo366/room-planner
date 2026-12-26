@@ -130,7 +130,11 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
       saveBtn.disabled = true;
       return;
     }
-    saveBtn.disabled = false;
+    // 12/27 (lounge): opened while 집 PC was still finding the spot positions in the video -> no video poses yet,
+    // photo/wall fallback placed it all wrong, and a merge saved now would get the mesh. Wait for the video.
+    const waiting = spots.some((s) => ['sent', 'processing'].includes((s.room as { video?: { status?: string } }).video?.status ?? ''));
+    saveBtn.disabled = waiting;
+    saveBtn.title = waiting ? '영상으로 위치를 계산하는 중이에요' : '';
     const P = spots.map(placed);
     let merged: Vec2[] = [];
     try {
@@ -185,7 +189,9 @@ export function openMerge(rows: RoomRow[], onSaved: (row: RoomRow) => void, curr
     if (merged.length) svg.append(svgEl('polygon', { points: merged.map((q) => q.join(',')).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': sw, 'stroke-dasharray': `${sw * 6} ${sw * 4}`, 'pointer-events': 'none' }));
     const xs = merged.map((q) => q[0]);
     const zs = merged.map((q) => q[1]);
-    status.textContent = (merged.length ? `합친 모양: 꼭짓점 ${merged.length}개, 전체 ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m (흰 점선)` : '') + (photoNote ? ` · ${photoNote}` : '');
+    status.textContent = waiting
+      ? "집 PC가 영상으로 지점 위치를 계산하는 중이에요. 방 카드에 '지점 합치기를 저장하면 메시를 붙여요'가 보이면 다시 열어 주세요."
+      : (merged.length ? `합친 모양: 꼭짓점 ${merged.length}개, 전체 ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(2)} m (흰 점선)` : '') + (photoNote ? ` · ${photoNote}` : '');
   }
 
   /** Spots moved together with spot i: the photos of the same rectangle (import_360 --per-rect). */
