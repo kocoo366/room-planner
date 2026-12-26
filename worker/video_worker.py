@@ -67,7 +67,7 @@ def now():
 class Capture:
     def __init__(self, folder):
         self.folder = folder
-        with open(os.path.join(folder, 'manifest.json'), encoding='utf-8') as fh:
+        with open(manifest_path(folder), encoding='utf-8') as fh:
             self.m = json.load(fh)
         self.tag = self.m['tag']
         self.recon_tag = f'v_{self.tag}'
@@ -209,10 +209,11 @@ def prepare_spots(sb, cap):
 
 def run_recon(sb, cap, ids, extra, reason):
     py = sys.executable
-    insv = os.path.join(cap.folder, cap.m['video'][0])
+    video = os.path.join(cap.folder, cap.m['video'][0])
+    src = '--video' if video.lower().endswith('.mp4') else '--insv'  # Studio MP4 export (12/27) or camera .insv
     spots = spot_paths(cap)
     cmd = [py, os.path.join(ROOT, 'scripts', 'laptop_busy.py'), 'run', '--reason', reason, '--',
-           py, '-u', os.path.join(ROOT, 'scripts', 'recon_360_video.py'), '--tag', cap.recon_tag, '--insv', insv,
+           py, '-u', os.path.join(ROOT, 'scripts', 'recon_360_video.py'), '--tag', cap.recon_tag, src, video,
            '--spots', *spots, '--rooms', *ids, '--mapper', 'global',
            '--tripod', str(cap.m.get('tripod_height_m') or os.environ.get('TRIPOD_HEIGHT_M', 1.4)), *extra]
     os.makedirs(cap.work, exist_ok=True)
@@ -361,11 +362,20 @@ def splat_step(sb):
         print(f'3DGS {tag}: done in {time.time() - t0:.0f} s', flush=True)
 
 
+def manifest_path(folder):
+    """manifest.json, or manifest_v2.json (12/27): a capture whose video is a Studio MP4 export. Workers older than
+    the MP4 support look only for manifest.json, so they leave such a folder alone instead of failing it."""
+    for n in ('manifest.json', 'manifest_v2.json'):
+        if os.path.exists(os.path.join(folder, n)):
+            return os.path.join(folder, n)
+    return None
+
+
 def captures(vdir):
     out = []
     for n in sorted(os.listdir(vdir)):
         f = os.path.join(vdir, n)
-        if os.path.isdir(f) and os.path.exists(os.path.join(f, 'manifest.json')):
+        if os.path.isdir(f) and manifest_path(f):
             try:
                 out.append(Capture(f))
             except Exception as e:  # half-synced manifest
