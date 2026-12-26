@@ -40,7 +40,7 @@ export interface LayoutHooks {
   onEdit?: (roomId: string, layoutId: string | null) => void;
 }
 
-export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: LayoutHooks = {}): { refresh: () => void; open: (id: string, layoutId?: string, viewOnly?: boolean) => void } {
+export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, hooks: LayoutHooks = {}): { refresh: () => void; open: (id: string, layoutId?: string, viewOnly?: boolean) => void; isDirty: () => boolean; hasSaved: () => boolean; discard: () => void } {
   let rooms: RoomRow[] = [];
   let furniture: FurnitureRow[] = [];
   let layouts: LayoutRow[] = [];
@@ -987,9 +987,9 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   saveBtn.onclick = () => { doSave(); };
   doneBtn.onclick = async () => {
     if (!room) return;
-    if (!placed.length) { status.textContent = '가구를 하나 이상 놓은 뒤 완성 보기로 가요.'; return; }
-    if ((dirty || !layout) && !(await doSave())) return;
-    if (layout) hooks.onDone?.(room.id, layout.id);
+    if (!placed.length && !layout) { status.textContent = '가구를 하나 이상 놓고 [저장]한 뒤 완성 보기로 가요.'; return; }
+    // 12/26 user: no automatic save; unsaved changes are confirmed in a modal by the page's leave guard (main.ts)
+    hooks.onDone?.(room.id, layout?.id ?? '');
   };
   editBtn.onclick = () => { if (room) hooks.onEdit?.(room.id, layout?.id ?? null); };
   async function doSave(): Promise<boolean> {
@@ -1082,6 +1082,11 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   renderSide();
   return {
     refresh,
+    /** Unsaved changes in the place step (step 3 is view-only and never dirty by itself). */
+    isDirty: () => dirty && !viewing,
+    hasSaved: () => !!layout,
+    /** Drop unsaved changes: the next open loads the saved layout again. */
+    discard: () => { dirty = false; },
     open: (id: string, layoutId?: string, viewOnly = false) => {
       setViewing(viewOnly);
       // layoutId: a saved layout picked on the home screen (unsaved work in this room is kept instead)

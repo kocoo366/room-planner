@@ -10,6 +10,7 @@ import { mountHome } from './shared/home';
 import { mountLanding } from './shared/landing';
 import { listRooms } from './api/rooms';
 import { mountStationBadge } from './shared/station-badge';
+import { confirmModal } from './shared/modal';
 
 const info = document.getElementById('info')!;
 info.textContent = `v${__APP_VERSION__} · three r${THREE.REVISION}`;
@@ -37,7 +38,7 @@ pingBtn.onclick = async () => {
 // Routes: (none) / #start landing, #home, #new, #furniture[/<roomId>], #room/<id>/shape, #room/<id>/place[/<layoutId>]
 const panels = Array.from(document.querySelectorAll<HTMLElement>('.jobs-box')).map(mountJobsPanel);
 const refreshJobs = () => panels.forEach((p) => p.refresh());
-const go = (hash: string) => { if (location.hash !== hash) location.hash = hash; else route(); };
+const go = (hash: string) => { if (location.hash !== hash) location.hash = hash; else route(); }; // hashchange -> leave guard (below)
 let lastRoom: string | null = null;
 
 const home = mountHome(document.getElementById('home')!, {
@@ -60,7 +61,7 @@ const layoutEditor = mountLayoutEditor(document.getElementById('view')!, undefin
   onEdit: (roomId, layoutId) => go(`#room/${roomId}/place${layoutId ? `/${layoutId}` : ''}`),
 });
 const roomEditor = mountRoomEditor(document.getElementById('roomedit')!, {
-  onRoom: (row) => { lastRoom = row.id; history.replaceState(null, '', `#room/${row.id}/shape`); crumb.textContent = row.name ?? '방'; },
+  onRoom: (row) => { lastRoom = row.id; history.replaceState(null, '', `#room/${row.id}/shape`); shownHash = location.hash; crumb.textContent = row.name ?? '방'; },
   onDeleted: () => go('#home'),
   onNext: (row) => go(`#room/${row.id}/place`),
 });
@@ -120,5 +121,39 @@ function route() {
 // old tab links (#room = capture, #roomedit, #view) -> new routes
 const legacy: Record<string, string> = { '#room': '#new', '#roomedit': '#home', '#view': '#home' };
 if (legacy[location.hash]) history.replaceState(null, '', legacy[location.hash]);
-window.addEventListener('hashchange', route);
+// 12/26 user: leaving the place step (to step 3, step 1, home, back) with an unsaved layout asks first in a modal;
+// nothing is saved automatically. Same for unsaved room-shape edits. The hash is put back while the modal is open.
+let shownHash = location.hash;
+let guarding = false;
+function pageOf(hash: string): 'place' | 'shape' | null {
+  const [p, , st] = hash.slice(1).split('/');
+  return p === 'room' ? (st === 'place' ? 'place' : st === 'shape' ? 'shape' : null) : null;
+}
+async function onHash() {
+  if (guarding) return;
+  const from = pageOf(shownHash);
+  const to = location.hash;
+  const dirtyPlace = from === 'place' && layoutEditor.isDirty();
+  const dirtyShape = from === 'shape' && roomEditor.isDirty();
+  if ((dirtyPlace || dirtyShape) && to !== shownHash) {
+    guarding = true;
+    history.replaceState(null, '', shownHash); // stay here while asking
+    const goingDone = dirtyPlace && pageOf(to) === null && to.includes('/done');
+    const ok = await confirmModal(dirtyPlace
+      ? { title: '저장하지 않은 배치가 있어요', body: `${goingDone ? '완성 보기로 넘어가면' : '이 화면을 나가면'} 저장하지 않은 가구 배치가 사라져요.${layoutEditor.hasSaved() ? ' 마지막으로 저장한 배치가 남아요.' : ' 아직 저장한 배치가 없어요.'} 저장하려면 [취소]를 누르고 [저장]하세요.`, ok: '저장하지 않고 넘어가기', danger: true }
+      : { title: '저장하지 않은 방 모양 변경이 있어요', body: '이 화면을 나가면 변경이 사라져요. 저장하려면 [취소]를 누르고 [저장]하세요.', ok: '저장하지 않고 넘어가기', danger: true });
+    guarding = false;
+    if (!ok) return;
+    if (dirtyPlace) layoutEditor.discard(); else roomEditor.discard();
+    history.replaceState(null, '', to);
+  }
+  shownHash = location.hash;
+  route();
+}
+window.addEventListener('hashchange', () => void onHash());
+// closing or reloading the tab with unsaved work: the browser's own prompt (pages cannot show a modal there)
+window.addEventListener('beforeunload', (e) => {
+  const p = pageOf(location.hash);
+  if ((p === 'place' && layoutEditor.isDirty()) || (p === 'shape' && roomEditor.isDirty())) e.preventDefault();
+});
 route();

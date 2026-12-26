@@ -44,7 +44,7 @@ export interface RoomEditorHooks {
   onNext?: (row: RoomRow) => void;
 }
 
-export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}): { refresh: () => void; open: (id: string) => void; drawNew: () => void } {
+export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}): { refresh: () => void; open: (id: string) => void; drawNew: () => void; isDirty: () => boolean; discard: () => void } {
   let rows: RoomRow[] = [];
   let current: RoomRow | null = null;
   let room: RoomJson | null = null;
@@ -542,6 +542,8 @@ export function mountRoomEditor(root: HTMLElement, hooks: RoomEditorHooks = {}):
   return {
     refresh,
     open: (id: string) => { want = id; refresh(); },
+    isDirty: () => dirty,
+    discard: () => { dirty = false; },
     drawNew: () => newBtn.click(),
   };
 }
