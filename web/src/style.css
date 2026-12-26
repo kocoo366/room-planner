@@ -179,7 +179,8 @@ summary { padding: var(--sp-2) 0; color: var(--label-2); cursor: pointer; }
 #page-shape.on, #page-place.on { display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--sp-3); }
 .room-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .room-root > .actions { margin: 0 0 var(--sp-2); }
-.room-root > .status { min-height: 0; margin: 2px 0; }
+/* 12/26 (user: the screen shook when a message appeared): the message line always keeps two lines of room */
+.room-root > .status { flex: none; height: calc(2 * 1.45em); line-height: 1.45; margin: 2px 0; overflow-y: auto; }
 .room-edit { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--sp-3); }
 @media (orientation: portrait), (max-width: 760px) { .room-edit { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); } }
 .plan-box { min-height: 0; background: var(--canvas); border-radius: var(--r-l); }
