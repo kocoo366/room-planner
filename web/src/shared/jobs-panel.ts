@@ -27,7 +27,7 @@ export function mountJobsPanel(root: HTMLElement) {
       list.replaceChildren(h('li', {}, `작업 목록을 불러오지 못했습니다: ${error.message}`));
       return;
     }
-    const jobs = (data ?? []) as Job[];
+    const jobs = ((data ?? []) as Job[]).filter((j) => (j.params as { mode?: string })?.mode !== 'transfer'); // file transfers are not work items
     const sent = await pendingCaptures();
     list.replaceChildren(
       ...sent.map((c) => h('li', { class: 'job pending' }, h('span', {}, `${new Date(c.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 집 PC로 보냄 · ${c.label}`), h('span', {}, SENT_STATUS))),

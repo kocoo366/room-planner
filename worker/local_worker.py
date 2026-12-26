@@ -31,7 +31,13 @@ def main():
     if not url or not key or 'PASTE' in key:
         sys.exit('worker/.env: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set')
     room_layout.setup(os.environ.get('HORIZONNET_DIR', 'C:/dev/_ext/HorizonNet'))
-    loop.register('room_layout', room_layout.handle)
+    import transfer  # 12/26 direct browser -> 집 PC file transfer (also served by video_worker's thread)
+
+    def room_or_transfer(sb, job):
+        if (job.get('params') or {}).get('mode') == 'transfer':
+            return transfer.handle(sb, job)
+        return room_layout.handle(sb, job)
+    loop.register('room_layout', room_or_transfer)
     # laptop busy flag (supabase/004): no new jobs while a long job runs; STATION_ID=none turns it off
     station = os.environ.get('STATION_ID', 'laptop')
     loop.run_forever(loop.connect(url, key), station=None if station == 'none' else station)

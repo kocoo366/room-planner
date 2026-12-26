@@ -4,10 +4,13 @@
 // manifest.json last -> 집 PC's video worker fills people + shadows out on its GPU, uploads the filled photos with
 // their room_layout jobs and makes the room mesh (worker/video_worker.py, manifest format = send_video()).
 // Nothing goes to the cloud from here: originals stay on the camera and travel PC to PC only.
+// 12/26 (user: no Syncthing setup for users): [선택 완료] sends the files straight to 집 PC over WebRTC (p2p-send.ts,
+// worker/transfer.py writes them into the same folder); the Syncthing folder copy stays as [폴더로 보내기].
 // Needs the File System Access API (Chrome / Edge on a PC).
 import { isAlive, listWorkers } from '../api/workers';
 import { h } from '../shared/dom';
 import { addSentCapture } from '../shared/sent-captures';
+import { P2PError, sendP2P, type SendItem } from './p2p-send';
 
 const GROUP_GAP_MIN = 10; // same as import_360.GROUP_GAP_MIN
 const SENT_KEY = 'rp.cameraSent';
@@ -114,6 +117,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
     h('option', { value: '0' }, '보통 방 (사진 1장, 또는 여러 곳에서 몇 장)'),
     h('option', { value: '2' }, 'ㄱ·ㄷ자 방: 사각형 구역마다 2장씩 차례로'));
   const sendBtn = h('button', { type: 'button', class: 'btn primary', style: 'display:none' }, '선택 완료');
+  const folderBtn = h('button', { type: 'button', class: 'btn', style: 'display:none' }, '폴더로 보내기 (Syncthing)');
   let groups: Group[] = [];
   let busy = false;
 
@@ -236,89 +240,120 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
     return d;
   }
 
-  async function send() {
+  /** Files of one capture + its manifest (format = import_360.send_video, worker/video_worker.py). */
+  async function plan(g: Group, th: number, per: number) {
+    const vid = g.videos[0];
+    const copy: { fh: FsFile; name: string; size: number }[] = [];
+    const add = async (fh: FsFile) => copy.push({ fh, name: fh.name, size: (await fh.getFile()).size });
+    if (vid) {
+      await add(vid.file);
+      if (vid.twin) await add(vid.twin);
+    }
+    for (const p of g.photos) await add(p.file);
+    const sizes = Object.fromEntries(copy.map((c) => [c.name, c.size]));
+    const n = g.photos.length;
+    const upload = g.photos.map((p, i) => {
+      const k = i + 1;
+      let name = `360 ${pad(p.time.getMonth() + 1)}-${pad(p.time.getDate())} ${pad(p.time.getHours())}:${pad(p.time.getMinutes())} 지점${k}/${n}`;
+      const group: Record<string, number | string> = { room: g.tag, spot: k, spots: n };
+      if (per) {
+        const r = Math.floor((k - 1) / per) + 1;
+        name += ` 사각형${r}`;
+        Object.assign(group, { rect: r, per_rect: per });
+      }
+      return { name: p.name, params: { capture: 'pano', camera_height_m: th, tripod_height_m: th, room_shape: 'auto', name, source: 'web_import', group, ...(vid ? { video: { tag: g.tag } } : {}) } };
+    });
+    const manifest = new Blob([JSON.stringify({
+      version: 1, tag: g.tag, video: vid ? [vid.name] : [], spots: g.photos.map((p) => p.name), jobs: [], sizes,
+      tripod_height_m: th, made: localIso(new Date()), hide_people: true, upload,
+    }, null, 1)], { type: 'application/json' });
+    return { g, copy, manifest };
+  }
+
+  /** how: 'direct' = straight to 집 PC (p2p-send.ts); 'folder' = into the Syncthing folder (fallback). */
+  async function send(how: 'direct' | 'folder' = 'direct') {
     if (busy) return;
     const chosen = groups.filter((g) => g.pick.checked && g.photos.length);
     if (!chosen.length) return;
     const th = parseFloat(tripod.value);
     if (!(th > 0.5 && th < 2.5)) { say('카메라 높이를 m로 넣어 주세요 (예: 1.4).', 'warn'); return; }
-    const sync = await syncFolder(); // first in the click: the browser may ask for permission
-    if (!sync) return;
+    let sync: FsDir | null = null;
+    if (how === 'folder') {
+      sync = await syncFolder(); // first in the click: the browser may ask for permission
+      if (!sync) return;
+    }
     busy = true;
     (sendBtn as HTMLButtonElement).disabled = true;
+    folderBtn.style.display = 'none';
     localStorage.setItem(TRIPOD_KEY, String(th));
     try {
-      await ignoreSwapFiles(sync);
-      const sent = sentMap();
       const per = +perRect.value;
-      for (const [gi, g] of chosen.entries()) {
-        const dir = await sync.getDirectoryHandle(g.tag, { create: true });
-        const vid = g.videos[0];
-        const copy: { fh: FsFile; name: string }[] = [];
-        if (vid) {
-          copy.push({ fh: vid.file, name: vid.name });
-          if (vid.twin) copy.push({ fh: vid.twin, name: vid.twin.name });
-        }
-        for (const p of g.photos) copy.push({ fh: p.file, name: p.name });
-        const sizes: Record<string, number> = {};
-        for (const [k, c] of copy.entries()) {
-          const f = await c.fh.getFile();
-          let done = 0;
-          let shown = 0;
-          const count = new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, ctl) {
-              done += chunk.byteLength;
-              if (done - shown > 8 * 2 ** 20) { shown = done; say(`방 ${gi + 1}/${chosen.length}: ${c.name} 복사 중 ${mb(done)} / ${mb(f.size)} (파일 ${k + 1}/${copy.length})`); }
-              ctl.enqueue(chunk);
-            },
-          });
-          say(`방 ${gi + 1}/${chosen.length}: ${c.name} 복사 중 (파일 ${k + 1}/${copy.length})`);
-          await f.stream().pipeThrough(count).pipeTo(await (await dir.getFileHandle(c.name, { create: true })).createWritable());
-          sizes[c.name] = f.size;
-        }
-        const n = g.photos.length;
-        const upload = g.photos.map((p, i) => {
-          const k = i + 1;
-          let name = `360 ${pad(p.time.getMonth() + 1)}-${pad(p.time.getDate())} ${pad(p.time.getHours())}:${pad(p.time.getMinutes())} 지점${k}/${n}`;
-          const group: Record<string, number | string> = { room: g.tag, spot: k, spots: n };
-          if (per) {
-            const r = Math.floor((k - 1) / per) + 1;
-            name += ` 사각형${r}`;
-            Object.assign(group, { rect: r, per_rect: per });
+      const plans = [];
+      for (const g of chosen) plans.push(await plan(g, th, per));
+      if (!sync) {
+        say('집 PC에 연결하는 중…');
+        const items: SendItem[] = plans.flatMap((p) => [
+          ...p.copy.map((c) => ({ tag: p.g.tag, name: c.name, size: c.size, open: () => c.fh.getFile() })),
+          { tag: p.g.tag, name: 'manifest.json', size: p.manifest.size, open: async () => p.manifest }, // last: the worker starts on it
+        ]);
+        await sendP2P(items, (pr) => say(`보내는 중 ${mb(pr.sent)} / ${mb(pr.total)} (파일 ${pr.index + 1}/${pr.count}). 다 보낼 때까지 이 창을 닫지 마세요.`));
+      } else {
+        await ignoreSwapFiles(sync);
+        for (const [gi, p] of plans.entries()) {
+          const dir = await sync.getDirectoryHandle(p.g.tag, { create: true });
+          for (const [k, c] of p.copy.entries()) {
+            const f = await c.fh.getFile();
+            let done = 0;
+            let shown = 0;
+            const count = new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, ctl) {
+                done += chunk.byteLength;
+                if (done - shown > 8 * 2 ** 20) { shown = done; say(`방 ${gi + 1}/${plans.length}: ${c.name} 복사 중 ${mb(done)} / ${mb(f.size)} (파일 ${k + 1}/${p.copy.length})`); }
+                ctl.enqueue(chunk);
+              },
+            });
+            say(`방 ${gi + 1}/${plans.length}: ${c.name} 복사 중 (파일 ${k + 1}/${p.copy.length})`);
+            await f.stream().pipeThrough(count).pipeTo(await (await dir.getFileHandle(c.name, { create: true })).createWritable());
           }
-          return { name: p.name, params: { capture: 'pano', camera_height_m: th, tripod_height_m: th, room_shape: 'auto', name, source: 'web_import', group, ...(vid ? { video: { tag: g.tag } } : {}) } };
-        });
-        const manifest = {
-          version: 1, tag: g.tag, video: vid ? [vid.name] : [], spots: g.photos.map((p) => p.name), jobs: [], sizes,
-          tripod_height_m: th, made: localIso(new Date()), hide_people: true, upload,
-        };
-        // manifest last: the worker starts once every listed file has arrived with this size
-        await new Blob([JSON.stringify(manifest, null, 1)], { type: 'application/json' }).stream()
-          .pipeTo(await (await dir.getFileHandle('manifest.json', { create: true })).createWritable());
-        addSentCapture({ tag: g.tag, label: `360 ${pad(g.time.getMonth() + 1)}-${pad(g.time.getDate())} ${pad(g.time.getHours())}:${pad(g.time.getMinutes())} (사진 ${n}장${vid ? ' + 영상' : ''})`, at: Date.now() });
+          await p.manifest.stream().pipeTo(await (await dir.getFileHandle('manifest.json', { create: true })).createWritable());
+        }
+      }
+      const sent = sentMap();
+      for (const { g } of plans) {
+        addSentCapture({ tag: g.tag, label: `360 ${pad(g.time.getMonth() + 1)}-${pad(g.time.getDate())} ${pad(g.time.getHours())}:${pad(g.time.getMinutes())} (사진 ${g.photos.length}장${g.videos.length ? ' + 영상' : ''})`, at: Date.now() });
         for (const i of [...g.photos, ...g.videos]) sent[i.name] = g.tag;
-        localStorage.setItem(SENT_KEY, JSON.stringify(sent));
         g.sent = true;
         g.pick.checked = false;
       }
+      localStorage.setItem(SENT_KEY, JSON.stringify(sent));
       render();
       window.dispatchEvent(new Event('rp-jobs')); // job lists show "집 PC로 보냄" at once
       const workers = await listWorkers().catch(() => null);
       const on = !!workers?.some((w) => w.kind === 'room' && isAlive(w));
       const hasVid = chosen.some((g) => g.videos.length);
-      say(`보냈어요 (방 ${chosen.length}개). 집 PC가 사진 속 사람과 그림자를 지우고 올리면, 몇 분 뒤 [내 공간]에 방 카드가 나타나요.`
-        + (hasVid ? ' 영상은 이어서 3D 메시로 만들어져요 (작은 방 약 10분, 카드에 "3D 메시 만드는 중").' : '')
-        + (on ? '' : ' 지금 집 PC 작업자가 꺼져 있어요: 집 PC를 켜고 바탕화면 [작업자 켜기]를 누르면 이어서 처리돼요.'), on ? 'ok' : 'warn');
+      say(`보냈어요 (방 ${chosen.length}개). 사진 속 사람과 그림자를 지운 뒤 [내 공간]에 방 카드가 나타나요.`
+        + (hasVid ? ' 영상은 이어서 3D 메시로 만들어져요 (카드에 "3D 메시 만드는 중").' : '')
+        + (sync && !on ? ' 지금 집 PC 작업자가 꺼져 있어요: 집 PC를 켜고 바탕화면 [작업자 켜기]를 누르면 이어서 처리돼요.' : ''), sync && !on ? 'warn' : 'ok');
       onSent();
     } catch (e) {
-      say(`보내는 중에 멈췄어요: ${(e as Error).message}. 다시 누르면 처음부터 다시 보내요.`, 'err');
+      if (e instanceof P2PError) {
+        folderBtn.style.display = '';
+        say(e.stage === 'noworker'
+          ? '집 PC가 응답하지 않아 보내지 못했어요. 집 PC를 켜고 바탕화면 [작업자 켜기]를 누른 뒤 다시 [선택 완료]를 누르세요.'
+          : e.stage === 'connect'
+            ? `집 PC와 직접 연결하지 못했어요 (${e.message}). 회사 방화벽처럼 네트워크가 막는 경우예요. 다시 눌러 보거나, Syncthing을 쓰면 [폴더로 보내기]로 보낼 수 있어요.`
+            : `보내는 중에 멈췄어요: ${e.message}. 다시 [선택 완료]를 누르면 받은 파일은 건너뛰고 이어서 보내요.`, 'err');
+      } else {
+        say(`보내는 중에 멈췄어요: ${(e as Error).message}. 다시 누르면 처음부터 다시 보내요.`, 'err');
+      }
     } finally {
       busy = false;
       render();
     }
   }
 
-  sendBtn.addEventListener('click', () => void send());
+  sendBtn.addEventListener('click', () => void send('direct'));
+  folderBtn.addEventListener('click', () => void send('folder'));
   return h('div', { class: 'camera-import' },
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => void scanCamera() }, '📂 카메라에서 가져오기')),
     h('div', { class: 'hint' }, '카메라를 USB로 꽂고 "파일 전송"을 고른 뒤 누르세요. 창이 열리면 카메라 드라이브의 DCIM 폴더를 고릅니다.'),
@@ -326,7 +361,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
     h('div', { class: 'import-opts' },
       h('label', { class: 'field' }, '카메라 높이 (m) ', tripod),
       h('label', { class: 'field' }, '찍은 방식 ', perRect)),
-    h('div', { class: 'actions' }, sendBtn),
-    h('div', { class: 'hint proto' }, '시제품 안내: 지금은 따로 서버를 두지 않고, 처리용 집 PC로 PC끼리 직접 보내요 (영상은 클라우드에 올리지 않음). 그래서 처음 한 번 받는 폴더(C:\\dev\\rp-video)를 고르고 집 PC가 켜져 있어야 해요. 정식 서비스에서는 서버로 바로 올라가서 이 단계가 없어요.'),
+    h('div', { class: 'actions' }, sendBtn, folderBtn),
+    h('div', { class: 'hint proto' }, '시제품 안내: 지금은 따로 서버를 두지 않고, 이 브라우저에서 처리용 집 PC로 직접 보내요 (암호화된 PC 간 연결, 영상은 클라우드에 올리지 않음). 그래서 보내는 동안 이 창을 열어 두고, 집 PC가 켜져 있어야 해요.'),
     status);
 }

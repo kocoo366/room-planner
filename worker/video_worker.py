@@ -4,6 +4,8 @@
 RP_VIDEO_DIR/<tag>/ (default C:/dev/rp-video, Syncthing folder "360 영상") and writes manifest.json last:
   {"version":1, "tag":"20261225_1030", "video":["VID_..._00_031.insv"], "spots":["IMG_..._032.jpg", ...],
    "jobs":["<room_layout job id per spot>", ...], "sizes":{"<file>": bytes}, "tripod_height_m":1.4}
+12/26: the web import sends the same files straight from the browser (worker/transfer.py, WebRTC, PC to PC; a thread
+here answers those requests), Syncthing stays as the fallback.
 This worker (집 PC, GPU) watches that folder:
   1. waits until every file is complete (sizes match, no Syncthing temp file) and every spot job is done (-> room ids)
   2. scripts/recon_360_video.py --insv (MediaSDK frames -> COLMAP global -> spot poses -> depth + TSDF mesh),
@@ -87,7 +89,7 @@ class Capture:
 
     def files_ready(self):
         names = os.listdir(self.folder)
-        if any('.syncthing.' in n or n.endswith('.tmp') for n in names):
+        if any('.syncthing.' in n or n.endswith('.tmp') or n.endswith('.part') for n in names):
             return False
         for f in self.m['video'] + self.m['spots']:
             p = os.path.join(self.folder, f)
@@ -378,9 +380,12 @@ def main():
     if not url or not key:
         sys.exit('worker/.env: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set')
     vdir = os.environ.get('RP_VIDEO_DIR', 'C:/dev/rp-video')
-    if not os.path.isdir(vdir):
-        sys.exit(f'missing {vdir}: the Syncthing folder "360 영상" (worker/README) or set RP_VIDEO_DIR')
+    os.makedirs(vdir, exist_ok=True)  # 12/26: files also arrive straight from the browser (transfer.py), Syncthing optional
     sb = create_client(url, key)
+    import threading
+    import transfer
+    threading.Thread(target=transfer.serve_forever, args=(create_client(url, key),), daemon=True,
+                     name='transfer').start()
     retried = 0
     for cap in captures(vdir):  # a restart usually follows a fix: failed captures get one more try
         if cap.state().get('status') == 'error':

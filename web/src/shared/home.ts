@@ -291,7 +291,7 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
       // in progress: hide helper jobs (spot alignment) and anything older than a day (stale test jobs)
       const day = Date.now() - 864e5;
       const jobs = (data ?? []).filter(
-        (j) => (j.params as { mode?: string })?.mode !== 'spot_align' && Date.parse(j.created_at) > day,
+        (j) => !['spot_align', 'transfer'].includes((j.params as { mode?: string })?.mode ?? '') && Date.parse(j.created_at) > day,
       );
       making.replaceChildren(
         ...(jobs.length || sent.length
