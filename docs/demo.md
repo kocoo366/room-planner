@@ -26,6 +26,7 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 7. Video flow: 집 PC desktop [작업자 켜기] after any code update (the video worker runs the code it started with); Syncthing running on both PCs; capture hint: one slow lap + once through the middle.
 
 ## Scenario (about 10 min)
+Rehearsed 12/26 with the user, steps 1-7 all ok after the fixes logged in CLAUDE.md section 10 (web camera import, modal confirms, fixed message areas, placed-furniture list).
 1. **Landing → home "내 공간"**: the landing page shows the three steps; [시작하기] → home: "만드는 중" (jobs in progress and which worker they need), **배치한 방** first (plan with furniture footprints → step 3), room cards (size, area, ceiling, date; sort), my furniture (tap = detail: rename, resize without a new model). Lists are paged.
 2. **New room (360)**: [+ 새 방 만들기] → method cards (360 camera recommended).
    1. Tripod in the room, one photo per spot (big / U rooms: 2 per rectangle).
@@ -44,12 +45,12 @@ No floor plan and no tape measure: capture the room, photograph the furniture, p
 5. **Step 2 가구 놓기**:
    1. Room size, area, ceiling, doors/windows and every wall length are shown.
    2. Tap a furniture item → placed in the middle; drag (5 cm snap), rotate 15 / 90°, [방에서 치우기] (furniture stays in 내 가구).
-   3. Collisions and aisles < 0.9 m in colour; save the layout.
+   3. Collisions and aisles < 0.9 m in colour; '방에 놓은 가구 n개' lists what is in the room (tap = select); warnings = one summary line, details folded (tap a line = select that item); save the layout.
    4. **[방 안에서 보기]**: stand at a capture point (photo exact), tap the floor or use W A S D / arrows to walk, E Q to go up/down, Shift faster. Rooms with a room mesh (CEO office '대표이사실 (자동 합침 12-24)', meeting room '360 12-24 11:27 지점1/1' from the video flow) walk inside the mesh with no fading, empty by default, [기존 가구 보이기] shows the original furniture; [3DGS로 보기] = the photoreal splats (31 MB download, the camera moves up to the video height where they are sharp). Rooms without a mesh: the photo fades to plain walls away from the capture point; blue rings = capture points.
    5. **[내보내기]**: room only / furniture only / room + layout as GLB (opens in Blender, Windows 3D Viewer); [⤓ 내려받기] = one furniture model.
-   6. [완성 보기 →] (saves first).
+   6. [완성 보기 →]: no automatic save; with unsaved changes a modal asks first ([취소] / [저장하지 않고 넘어가기], the last saved layout stays). Same when leaving by the step tabs, back or home.
 6. **Step 3 완성 보기**: the finished layout without editing tools: 3D, room size, placed furniture grouped (e.g. chair x 8), warnings folded; [← 가구 배치 고치기].
-7. **Housekeeping**: home [선택] → tick rooms/furniture → [삭제] (tap twice). Deleting furniture is only here.
+7. **Housekeeping**: home [선택] → tick rooms/furniture → [삭제] → confirm in the modal (names listed). Deleting furniture is only here.
 
 ## AI Hub data fusion
 - **048 (indoor spaces 3D, office S06, 46 spaces, labels only):**
