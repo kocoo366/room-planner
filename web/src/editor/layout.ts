@@ -373,7 +373,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       const req = splatReq(room);
       if (splatInfo(room)) status.textContent = '3DGS가 완성됐어요. [3DGS로 보기]를 눌러 보세요.';
       else if (req?.status === 'error') status.textContent = `3DGS 만들기 실패: ${req.error ?? '이유 모름'}. [3DGS 만들기]로 다시 시도할 수 있어요.`;
-      else if (inside) status.textContent = `집 PC에서 3DGS를 만드는 중이에요: ${req?.stage ?? '대기'} (모두 약 15분).`;
+      else if (inside) status.textContent = `3DGS를 만드는 중이에요: ${req?.stage ?? '대기'}`;
       gsLabel();
       pollSplat();
     }, 10_000);
@@ -382,7 +382,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     if (!room) return;
     const ok = await confirmModal({
       title: '이 방의 3DGS를 만들까요?',
-      body: '집 PC가 약 15분 동안 사진 같은 3D 보기(3DGS)를 만들어요. 그동안 다른 방·가구 작업은 기다려요. 방 하나에 약 30 MB를 써요 (무료 저장 공간 1 GB). 이 화면을 닫아도 집 PC에서 계속 만들어요.',
+      body: '사진 같은 3D 보기(3DGS)를 만들어요. 그동안 다른 방·가구 작업은 기다려요. 이 화면을 닫아도 계속 만들어요.',
       ok: '만들기',
     });
     if (!ok || !room) return;
@@ -391,7 +391,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       const next = { ...fresh.room, splat_request: { status: 'requested', at: new Date().toISOString() } } as RoomRow['room'];
       const saved = await saveRoom(room.id, next);
       room = { ...room, room: saved.room };
-      status.textContent = '3DGS를 요청했어요. 집 PC 영상 작업자가 곧 시작해요 (모두 약 15분).';
+      status.textContent = '3DGS를 요청했어요. 곧 작업을 시작해요.';
       gsLabel();
       pollSplat();
     } catch (e) {
@@ -402,7 +402,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   gsBtn.onclick = async () => {
     if (!room) return;
     if (!splatInfo(room)) {
-      if (splatBusy(room)) { status.textContent = `집 PC에서 3DGS를 만드는 중이에요: ${splatReq(room)?.stage ?? '대기'} (모두 약 15분).`; return; }
+      if (splatBusy(room)) { status.textContent = `3DGS를 만드는 중이에요: ${splatReq(room)?.stage ?? '대기'}`; return; }
       if (canMakeSplat(room)) { await requestSplat(); return; }
     }
     if (gsBtn.classList.contains('off')) { status.textContent = meshHint(room.room, 'gs'); return; }

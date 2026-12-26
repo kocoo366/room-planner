@@ -568,3 +568,9 @@ dialog.modal .btn.danger { background: var(--red); color: #fff; }
 .warn-scroll { max-height: 9em; overflow-y: auto; }
 .warn-list li.tap { cursor: pointer; }
 .warn-list li.tap:hover { text-decoration: underline; }
+
+/* 12/26 landing illustration (user: the first screen looked empty) */
+.landing { max-width: 1120px; }
+.hero-art { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr); align-items: center; gap: var(--sp-5); }
+.hero-img { display: block; width: 100%; height: auto; max-width: 520px; justify-self: end; }
+@media (max-width: 860px) { .hero-art { grid-template-columns: 1fr; } .hero-img { justify-self: center; max-width: 440px; } }

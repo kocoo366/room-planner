@@ -115,7 +115,7 @@ export function mountHome(root: HTMLElement, nav: HomeNav): { refresh: () => voi
     });
     const ok = await confirmModal({
       title: `${picked.size}개를 삭제할까요?`,
-      body: `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}개` : ''}. 목록에서 사라져요 (파일은 남아서 되살릴 수 있어요).`,
+      body: `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}개` : ''}. 목록에서 사라져요.`,
       ok: '삭제', danger: true,
     });
     if (!ok) return;

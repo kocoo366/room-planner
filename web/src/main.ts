@@ -16,10 +16,11 @@ const info = document.getElementById('info')!;
 info.textContent = `v${__APP_VERSION__} · three r${THREE.REVISION}`;
 
 // T04: web -> Supabase -> Colab worker -> web roundtrip
-const pingBtn = document.getElementById('ping') as HTMLButtonElement;
-const pingStatus = document.getElementById('ping-status')!;
-const label: Record<string, string> = { pending: '대기 중 (Colab 작업자 대기)', running: '처리 중', done: '완료', error: '오류' };
-pingBtn.onclick = async () => {
+// 12/26 user: the [연결 테스트] button was removed from the tools menu (not needed); the code stays inert
+const pingBtn = document.getElementById('ping') as HTMLButtonElement | null;
+const pingStatus = document.getElementById('ping-status') ?? document.createElement('span');
+const label: Record<string, string> = { pending: '대기 중', running: '처리 중', done: '완료', error: '오류' };
+if (pingBtn) pingBtn.onclick = async () => {
   pingBtn.disabled = true;
   const t0 = performance.now();
   try {

@@ -30,4 +30,4 @@ export async function pendingCaptures(): Promise<SentCapture[]> {
   return left;
 }
 
-export const SENT_STATUS = '집 PC가 받아서 사진 속 사람을 지우는 중 (1~3분, 집 PC가 켜져 있어야 해요)';
+export const SENT_STATUS = '사진 속 사람을 지우는 중 (1~3분)';

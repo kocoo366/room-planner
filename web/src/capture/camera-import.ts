@@ -113,7 +113,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
   const perRect = h('select', {},
     h('option', { value: '0' }, '보통 방 (사진 1장, 또는 여러 곳에서 몇 장)'),
     h('option', { value: '2' }, 'ㄱ·ㄷ자 방: 사각형 구역마다 2장씩 차례로'));
-  const sendBtn = h('button', { type: 'button', class: 'btn primary', style: 'display:none' }, '집 PC로 보내기');
+  const sendBtn = h('button', { type: 'button', class: 'btn primary', style: 'display:none' }, '선택 완료');
   let groups: Group[] = [];
   let busy = false;
 
@@ -139,7 +139,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
     list.replaceChildren(...rows);
     const n = groups.filter((g) => g.pick.checked).length;
     sendBtn.style.display = groups.length ? '' : 'none';
-    sendBtn.textContent = n ? `집 PC로 보내기 (방 ${n}개)` : '보낼 방을 고르세요';
+    sendBtn.textContent = n ? `선택 완료 (방 ${n}개)` : '보낼 방을 고르세요';
     (sendBtn as HTMLButtonElement).disabled = !n;
   }
 
@@ -204,7 +204,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
         say(insp ? `.insp 파일만 있어요 (${insp}개): 카메라 설정에서 "카메라 내 스티칭"을 켜고 다시 찍어 주세요.` : '360 사진이 없어요. 카메라의 DCIM 폴더를 골랐는지 확인해 주세요.', 'warn');
       } else {
         const extra = [notPano ? `360 사진이 아닌 JPG ${notPano}개는 뺐어요` : '', insp ? `.insp ${insp}개는 뺐어요 (스티칭 꺼짐)` : ''].filter(Boolean).join(', ');
-        say(`촬영 묶음 ${groups.length}개를 찾았어요 (10분 넘게 쉬면 다른 방). 가장 최근 묶음만 골라 두었어요: 다른 방도 보내려면 체크하고 [집 PC로 보내기]를 누르세요.${extra ? ' ' + extra + '.' : ''}`);
+        say(`촬영 묶음 ${groups.length}개를 찾았어요 (10분 넘게 쉬면 다른 방). 가장 최근 묶음만 골라 두었어요: 다른 방도 보내려면 체크하고 [선택 완료]를 누르세요.${extra ? ' ' + extra + '.' : ''}`);
       }
     } catch (e) {
       say(`카메라 폴더를 읽지 못했어요: ${(e as Error).message}`, 'err');
