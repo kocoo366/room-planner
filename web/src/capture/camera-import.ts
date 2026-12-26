@@ -187,9 +187,12 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
         last = it.time;
       }
       groups.reverse(); // newest first
+      // only the newest unsent capture is ticked: older ones may have gone another way before (import_360, another
+      // browser) and would make the same rooms again
+      const newest = groups.find((g) => g.photos.length);
       for (const g of groups) {
         g.sent = [...g.photos, ...g.videos].every((i) => sent[i.name]);
-        g.pick.checked = g.photos.length > 0 && !g.sent;
+        g.pick.checked = g === newest && !g.sent;
         g.pick.disabled = !g.photos.length;
         g.pick.addEventListener('change', render);
       }
@@ -198,7 +201,7 @@ export function mountCameraImport(onSent: () => void): HTMLElement {
         say(insp ? `.insp 파일만 있어요 (${insp}개): 카메라 설정에서 "카메라 내 스티칭"을 켜고 다시 찍어 주세요.` : '360 사진이 없어요. 카메라의 DCIM 폴더를 골랐는지 확인해 주세요.', 'warn');
       } else {
         const extra = [notPano ? `360 사진이 아닌 JPG ${notPano}개는 뺐어요` : '', insp ? `.insp ${insp}개는 뺐어요 (스티칭 꺼짐)` : ''].filter(Boolean).join(', ');
-        say(`촬영 묶음 ${groups.length}개를 찾았어요 (10분 넘게 쉬면 다른 방). 보낼 방을 확인하고 [집 PC로 보내기]를 누르세요.${extra ? ' ' + extra + '.' : ''}`);
+        say(`촬영 묶음 ${groups.length}개를 찾았어요 (10분 넘게 쉬면 다른 방). 가장 최근 묶음만 골라 두었어요: 다른 방도 보내려면 체크하고 [집 PC로 보내기]를 누르세요.${extra ? ' ' + extra + '.' : ''}`);
       }
     } catch (e) {
       say(`카메라 폴더를 읽지 못했어요: ${(e as Error).message}`, 'err');
