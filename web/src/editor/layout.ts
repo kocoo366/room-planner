@@ -76,8 +76,11 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       h('button', { type: 'button', 'data-x': 'all' }, '방 + 가구 배치', h('small', {}, '전체 한 파일 (GLB)')),
       h('p', { class: 'hint' }, '가구 하나만: 오른쪽 목록의 [내려받기]. GLB는 블렌더, Windows 3D 뷰어 등에서 열려요.')));
   const view = h('div', { class: 'layout3d' });
-  const selBox = h('div', { class: 'height-box' });
-  const warnBox = h('div', {});
+  const selBox = h('div', { class: 'height-box sel-box' }); // fixed height (12/26 user: the panel must not jump)
+  const warnBox = h('div', { class: 'warn-box' });
+  // 12/26 user: while placing, show what is in the room (grouped, tap = select) in a fixed-height box
+  const placedBox = h('div', { class: 'placed-box edit-only' });
+  const placedHead = h('h3', { class: 'edit-only' }, '방에 놓은 가구');
   const catalog = h('div', { class: 'catalog' });
   const catPager = h('div', {});
   let catPage = 0;
@@ -91,7 +94,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
   const doneBtn = h('button', { type: 'button', class: 'btn primary next edit-only' }, '완성 보기 →');
   const editBtn = h('button', { type: 'button', class: 'btn view-only' }, '← 가구 배치 고치기');
   const panel = h('div', { class: 'room-panel' }, doneTitle, facts,
-    h('h3', { class: 'view-only' }, '놓인 가구'), doneList, warnBox,
+    h('h3', { class: 'view-only' }, '놓인 가구'), doneList, placedHead, placedBox, warnBox,
     h('div', { class: 'panel-head edit-only' }, h('h3', {}, '내 가구'), addBtn),
     h('p', { class: 'hint edit-only' }, '누르면 방 가운데에 놓여요. 끌어서 옮기고, 고른 가구는 위에서 돌리거나 방에서 치울 수 있어요. 가구 이름·크기 고치기와 삭제는 첫 화면 [내 가구]에서.'),
     h('div', { class: 'edit-only' }, catalog, catPager), toolsSlot ?? '');
@@ -685,6 +688,7 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
       p.outline.visible = !viewing;
     }
     renderWarnings();
+    renderPlaced();
     saveBtn.disabled = !room || !dirty;
     render();
   }
@@ -698,21 +702,52 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     return same.length > 1 ? `${nm} ${same.indexOf(p) + 1}` : nm;
   }
 
+  // 12/26 user: the warning list kept growing with every overlap and pushed the panel down -> one summary line
+  // (always there) + the details folded in a box of fixed height; tapping a line selects that furniture
+  let warnOpen = false;
   function renderWarnings() {
     warnBox.replaceChildren();
-    if (!placed.length) return;
+    if (!placed.length) { warnBox.append(h('p', { class: 'warn-sum hint' }, '가구를 놓으면 겹침·통로를 바로 확인해요.')); return; }
     if (!warnings.length) {
-      warnBox.append(h('p', { class: 'ok-line' }, '✓ 겹침 없음, 통로 모두 0.9m 이상'));
+      warnBox.append(h('p', { class: 'warn-sum ok-line' }, '✓ 겹침 없음, 통로 모두 0.9m 이상'));
       return;
     }
+    const n = { overlap: 0, outside: 0, aisle: 0 };
+    for (const w of warnings) n[w.kind as keyof typeof n]++;
+    const parts = [n.overlap ? `겹침 ${n.overlap}곳` : '', n.outside ? `방 밖 ${n.outside}개` : '', n.aisle ? `통로 좁음 ${n.aisle}곳` : ''].filter(Boolean);
     const list = h('ul', { class: 'warn-list' }, ...warnings.map((w) => {
       const t = w.kind === 'outside' ? `${label(w.a)}: 방 밖으로 나감`
         : w.kind === 'overlap' ? `${label(w.a)} ↔ ${label(w.b)}: 겹침`
         : `${label(w.a)} ↔ ${label(w.b)}: 통로 ${w.gap!.toFixed(2)}m (${AISLE_MIN}m 이상 권장)`;
-      return h('li', { class: w.kind === 'aisle' ? 'warn' : 'bad' }, t);
+      const li = h('li', { class: w.kind === 'aisle' ? 'warn' : 'bad' }, t);
+      const p = placed.find((q) => q.key === w.a);
+      if (p && !viewing) { li.classList.add('tap'); li.addEventListener('click', () => select(p)); }
+      return li;
     }));
-    // finished view: the list folded (chairs tucked under a table count as overlaps, the result should lead)
-    warnBox.append(viewing ? h('details', { class: 'warn-fold' }, h('summary', {}, `확인할 것 ${warnings.length}개 (겹침·통로)`), list) : list);
+    const det = h('details', { class: 'warn-fold' }, h('summary', {}, `${n.overlap || n.outside ? '⚠' : '△'} ${parts.join(' · ')}`), h('div', { class: 'warn-scroll' }, list));
+    det.open = warnOpen && !viewing;
+    det.addEventListener('toggle', () => { if (!viewing) warnOpen = det.open; });
+    warnBox.append(det);
+  }
+
+  function renderPlaced() {
+    if (!placed.length) { placedBox.replaceChildren(h('p', { class: 'hint' }, '아직 없어요. 아래 [내 가구]에서 눌러 놓으세요.')); placedHead.textContent = '방에 놓은 가구'; return; }
+    placedHead.textContent = `방에 놓은 가구 ${placed.length}개`;
+    const groups = new Map<string, Placed[]>();
+    for (const p of placed) { const g = groups.get(p.f.id); if (g) g.push(p); else groups.set(p.f.id, [p]); }
+    placedBox.replaceChildren(...[...groups.values()].map((ps) => {
+      const f = ps[0].f;
+      const bad = ps.some((p) => warnings.some((w) => (w.a === p.key || w.b === p.key) && w.kind !== 'aisle'));
+      const on = !!selected && ps.includes(selected);
+      return h('button', {
+        type: 'button', class: `placed-row${on ? ' on' : ''}`, title: '누르면 선택 (여러 개면 차례로)',
+        onclick: () => { const i = selected ? ps.indexOf(selected) : -1; select(ps[(i + 1) % ps.length]); },
+      },
+      f.thumb_path ? h('img', { src: outputUrl(f.thumb_path), alt: '' }) : h('span', { class: 'ph' }),
+      h('span', { class: 'grow' }, f.name || catLabel(f.category)),
+      bad ? h('span', { class: 'dot bad', title: '겹침 또는 방 밖' }) : '',
+      h('b', {}, `${ps.length}개`));
+    }));
   }
 
   // ---------- selection panel ----------
@@ -737,15 +772,16 @@ export function mountLayoutEditor(root: HTMLElement, toolsSlot?: HTMLElement, ho
     }
     const p = selected;
     const { w, d, h: ht } = p.f.dims_m;
+    const name = `${label(p.key)} · ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}cm · ${p.deg}°`;
     selBox.append(
-      h('div', { style: 'font-weight:600' }, `${label(p.key)} · ${Math.round(w * 100)}×${Math.round(d * 100)}×${Math.round(ht * 100)}cm · ${p.deg}°`),
-      h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'btn', onclick: () => rotate(-90) }, '↺ 90°'),
-        h('button', { type: 'button', class: 'btn', onclick: () => rotate(-15) }, '↺ 15°'),
-        h('button', { type: 'button', class: 'btn', onclick: () => rotate(15) }, '↻ 15°'),
-        h('button', { type: 'button', class: 'btn', onclick: () => rotate(90) }, '↻ 90°'),
-        h('button', { type: 'button', class: 'btn ghost', title: '이 방의 배치에서만 치워요 (가구는 [내 가구]에 남아요)', onclick: () => { removePlaced(p); dirty = true; renderSide(); recheck(); } }, '방에서 치우기'),
-      ),
+      h('div', { class: 'sel-head' },
+        h('b', { class: 'sel-name', title: name }, name),
+        h('button', { type: 'button', class: 'btn small ghost', title: '이 방의 배치에서만 치워요 (가구는 [내 가구]에 남아요)', onclick: () => { removePlaced(p); dirty = true; renderSide(); recheck(); } }, '방에서 치우기')),
+      h('div', { class: 'sel-rot' },
+        h('button', { type: 'button', class: 'btn small', onclick: () => rotate(-90) }, '↺ 90°'),
+        h('button', { type: 'button', class: 'btn small', onclick: () => rotate(-15) }, '↺ 15°'),
+        h('button', { type: 'button', class: 'btn small', onclick: () => rotate(15) }, '↻ 15°'),
+        h('button', { type: 'button', class: 'btn small', onclick: () => rotate(90) }, '↻ 90°')),
     );
   }
 
