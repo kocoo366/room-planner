@@ -136,7 +136,7 @@ export function mountFurnitureRegister(root: HTMLElement, onJob: (job: Job) => v
 
   root.replaceChildren(
     h('h2', {}, '가구 추가'),
-    h('p', { class: 'hint big' }, '사진 1장과 크기를 넣으면 3D 가구를 만들어요. Colab 작업자에서 3~4분 걸리고, 다 되면 [가구 놓기] 목록과 [내 공간]에 나타나요.'),
+    h('p', { class: 'hint big' }, '사진 1장과 크기를 넣으면 3D 가구를 만들어요. 약 3~4분 걸리고, 다 되면 [가구 놓기] 목록과 [내 공간]에 나타나요.'),
     h('section', { class: 'row step-card' },
       h('div', { class: 'row-head' }, h('span', { class: 'num' }, '1'), '사진'),
       h('ul', { class: 'guide' },
